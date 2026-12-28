@@ -1,0 +1,20 @@
+{
+  "name": "@dofwd-company/pet-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "pnpm build && electron .",
+    "start:standalone": "pnpm build && electron . --standalone"
+  },
+  "dependencies": {
+    "electron": "36.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.3"
+  }
+}

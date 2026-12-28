@@ -1,0 +1,110 @@
+name: dofwd-company-dev
+
+services:
+  postgres:
+    image: postgres:18@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
+    environment:
+      POSTGRES_DB: ${DOFWD_COMPANY_PG_DB:-dofwd_company}
+      POSTGRES_USER: ${DOFWD_COMPANY_PG_USER:-dofwd_company}
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password
+    secrets:
+      - postgres-password
+    ports:
+      - "127.0.0.1:${DOFWD_COMPANY_PG_PORT:-15433}:5432"
+    networks:
+      - database
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "PGPASSWORD=\"$$(cat /run/secrets/postgres-password)\" psql -X -w -h 127.0.0.1 -U ${DOFWD_COMPANY_PG_USER:-dofwd_company} -d ${DOFWD_COMPANY_PG_DB:-dofwd_company} -Atqc 'SELECT 1' | grep -qx 1",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        pw="$$(cat /run/secrets/redis-password)"
+        exec redis-server --appendonly yes --requirepass "$$pw"
+    secrets:
+      - redis-password
+    ports:
+      - "127.0.0.1:${DOFWD_COMPANY_REDIS_PORT:-16379}:6379"
+    networks:
+      - cache
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "REDISCLI_AUTH=\"$$(cat /run/secrets/redis-password)\" redis-cli ping | grep -qx PONG",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+      start_period: 5s
+
+  object-storage:
+    image: chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        access="$$(cat /run/secrets/s3-access-key)"
+        secret="$$(cat /run/secrets/s3-secret-key)"
+        case "$$access$$secret" in *[!0-9a-f]*) exit 1 ;; esac
+        test "$${#access}" -eq 24 && test "$${#secret}" -eq 64 || exit 1
+        bucket="${DOFWD_COMPANY_S3_BUCKET:-dofwd-company-files}"
+        printf '{"identities":[{"name":"dofwd-company-files","credentials":[{"accessKey":"%s","secretKey":"%s"}],"actions":["Read:%s","List:%s","Write:%s"]}]}' "$$access" "$$secret" "$$bucket" "$$bucket" "$$bucket" > /run/dofwd-s3/identity.json
+        unset access secret
+        chown seaweed:seaweed /run/dofwd-s3 /run/dofwd-s3/identity.json
+        exec /entrypoint.sh mini -dir=/data -admin.ui=false -webdav=false -s3.iam=false -s3.autoCreateBucket=false -bucket="$$bucket" -s3.config=/run/dofwd-s3/identity.json
+    tmpfs:
+      - /run/dofwd-s3:rw,noexec,nosuid,nodev,mode=0700
+    secrets:
+      - s3-access-key
+      - s3-secret-key
+    ports:
+      - "127.0.0.1:${DOFWD_COMPANY_S3_PORT:-19334}:8333"
+    networks:
+      - objects
+    volumes:
+      - files_data:/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status && wget -S -O /dev/null http://127.0.0.1:8333/ 2>&1 | grep -q 'HTTP/1.[01] 403'",
+        ]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 10s
+
+networks:
+  database: {}
+  cache: {}
+  objects: {}
+
+volumes:
+  postgres_data: {}
+  redis_data: {}
+  files_data: {}
+
+secrets:
+  postgres-password:
+    file: ${DOFWD_COMPANY_SECRETS_DIR:-../.local/storage}/postgres-password
+  redis-password:
+    file: ${DOFWD_COMPANY_SECRETS_DIR:-../.local/storage}/redis-password
+  s3-access-key:
+    file: ${DOFWD_COMPANY_SECRETS_DIR:-../.local/storage}/s3-access-key
+  s3-secret-key:
+    file: ${DOFWD_COMPANY_SECRETS_DIR:-../.local/storage}/s3-secret-key

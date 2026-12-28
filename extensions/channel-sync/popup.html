@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>dofwd 渠道数据同步助手</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="ext-shell">
+      <header class="ext-head">
+        <div class="ext-brand">
+          <img src="icons/icon-48.png" alt="dofwd" class="ext-logo" />
+          <div>
+            <h1 class="ext-title">dofwd 渠道同步助手</h1>
+            <p class="ext-sub">纯只读采集 · Cookie 永不离本机</p>
+          </div>
+        </div>
+        <span class="ext-ver">v0.1.0</span>
+      </header>
+
+      <div id="status-bar" class="ext-status hidden" role="status"></div>
+
+      <section class="ext-section">
+        <div class="ext-sec-head">
+          <h2>已绑定账号 <span id="binding-count" class="ext-count">0</span></h2>
+          <label class="ext-auto-wrap">
+            <span>自动同步</span>
+            <select id="auto-sync-select" aria-label="自动同步频率">
+              <option value="0">关闭</option>
+              <option value="6">每 6 小时</option>
+              <option value="12">每 12 小时</option>
+              <option value="24">每 24 小时</option>
+            </select>
+          </label>
+        </div>
+        <div id="bindings-list" class="ext-list"></div>
+      </section>
+
+      <section class="ext-section">
+        <details id="bind-details" open>
+          <summary class="ext-summary">＋ 绑定新创作者账号</summary>
+          <form id="bind-form" class="ext-form">
+            <p class="ext-hint">
+              在 dofwd-company →「渠道与数据 → 自动同步（高级）」生成密钥后点击「复制插件配置」，粘贴到下方：
+            </p>
+            <textarea
+              id="config-input"
+              rows="5"
+              placeholder='{"protocolVersion":1,"platform":"xiaohongshu",...}'
+              required
+            ></textarea>
+            <button id="bind-submit" type="submit" class="ext-btn ext-btn-primary">
+              校验并绑定
+            </button>
+          </form>
+        </details>
+      </section>
+    </main>
+    <script type="module" src="src/popup.js"></script>
+  </body>
+</html>

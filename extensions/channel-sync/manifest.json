@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "dofwd 渠道数据同步助手",
+  "version": "0.1.0",
+  "description": "纯只读采集本机已登录创作者后台数据（小红书/抖音/B站/X/微信公众号），安全同步至 dofwd-company；Cookie 永不离开本机。",
+  "permissions": ["storage", "tabs", "scripting", "alarms"],
+  "host_permissions": [
+    "https://creator.xiaohongshu.com/*",
+    "https://creator.douyin.com/*",
+    "https://member.bilibili.com/*",
+    "https://x.com/*",
+    "https://mp.weixin.qq.com/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "dofwd 渠道数据同步助手",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  }
+}

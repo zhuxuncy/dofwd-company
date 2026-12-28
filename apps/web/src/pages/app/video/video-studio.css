@@ -1,0 +1,560 @@
+/* REQ-040 / Codex-minimalist Video Studio Workbench (100% semantic light/dark + system accent tokens) */
+
+.vs-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  background: var(--wc-bg, var(--bg-canvas));
+  color: var(--fg-primary);
+}
+
+.vs-center-state {
+  align-items: center;
+  justify-content: center;
+  padding: 28px 16px;
+}
+
+.vs-header {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--wc-bg, var(--bg-surface));
+  flex-shrink: 0;
+}
+
+.vs-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 6px;
+  min-width: 0;
+}
+
+.vs-head-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  flex-wrap: wrap;
+}
+
+.vs-brand-icon {
+  color: var(--brand-primary);
+  flex-shrink: 0;
+}
+
+.vs-title-input {
+  flex: 1 1 140px;
+  min-width: 96px;
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 3px 6px;
+  margin-left: -4px;
+  border: 1px solid transparent;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--fg-primary);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.vs-title-input:hover,
+.vs-title-input:focus {
+  border-color: var(--border-strong);
+  background: var(--bg-surface);
+  outline: none;
+}
+
+.vs-meta-inline {
+  font-size: 11px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding: 2px 6px;
+  border-radius: var(--r-pill);
+  background: var(--bg-subtle);
+}
+
+.vs-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.vs-more-wrap {
+  position: relative;
+}
+
+.vs-more-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 152px;
+  padding: 4px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.vs-more-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--fg-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.vs-more-item:hover {
+  background: var(--bg-subtle);
+}
+
+.vs-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-shrink: 0;
+}
+
+.vs-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.vs-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 9px 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-muted);
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.vs-tab:hover {
+  color: var(--fg-primary);
+}
+
+.vs-tab.is-active {
+  color: var(--brand-primary);
+  border-bottom-color: var(--brand-primary);
+  font-weight: 600;
+}
+
+.vs-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.vs-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: var(--bg-surface);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.vs-card-muted {
+  background: var(--bg-subtle);
+}
+
+.vs-slot-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--r-xs);
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+  font-family: var(--wb-code-font);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.vs-shot-timing {
+  font-size: 11.5px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.vs-shot-grid {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  gap: 10px;
+  align-items: start;
+  min-width: 0;
+}
+
+.vs-shot-poster {
+  width: 112px;
+  height: 76px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+
+.vs-shot-poster img,
+.vs-shot-poster video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.vs-clip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--r-xs);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.vs-track-board {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  overflow-x: auto;
+}
+
+.vs-track-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vs-track-label {
+  width: 56px;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+
+.vs-track-lane {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 240px;
+  height: 28px;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.vs-track-clip {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border-radius: 4px;
+  background: var(--brand-primary);
+  color: var(--brand-primary-fg);
+  font-size: 10.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.vs-track-clip.is-audio {
+  background: light-dark(#0284c7, #38bdf8);
+  color: light-dark(#ffffff, #082f49);
+}
+
+.vs-track-clip.is-dialogue {
+  background: var(--brand-accent);
+  color: light-dark(#ffffff, #062118);
+}
+
+.vs-track-clip.is-music {
+  background: light-dark(#7c3aed, #a78bfa);
+  color: light-dark(#ffffff, #1e1b4b);
+}
+
+.vs-wave-bars {
+  display: flex;
+  align-items: center;
+  gap: 1.5px;
+  height: 56px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.vs-wave-bar {
+  flex: 1 1 0;
+  min-width: 1px;
+  background: var(--brand-primary);
+  border-radius: 1px;
+}
+
+.vs-field-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.vs-field-divider {
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.vs-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vs-field label {
+  font-size: 11px;
+  color: var(--fg-muted);
+  font-weight: 500;
+}
+
+.vs-action-tray {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid color-mix(in srgb, var(--brand-primary) 28%, transparent);
+  background: var(--brand-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.vs-action-tray-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vs-switcher-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--fg-primary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vs-switcher-pill:hover {
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
+}
+
+.vs-video-player {
+  width: 100%;
+  max-height: 240px;
+  border-radius: 8px;
+  background: #0f172a;
+  display: block;
+}
+
+.vs-cand-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.vs-cand-item {
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+}
+
+.vs-cand-thumb {
+  width: 100%;
+  height: 70px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: var(--bg-hover);
+}
+
+/* Sticky bottom MP4 render dock */
+.vs-render-dock {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--wc-bg, var(--bg-surface));
+}
+
+.vs-render-preview {
+  padding-bottom: 2px;
+}
+
+.vs-render-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vs-render-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.vs-render-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.vs-status-ok {
+  color: var(--brand-accent);
+  font-weight: 600;
+}
+
+.vs-status-active {
+  color: var(--brand-primary);
+  font-weight: 600;
+}
+
+.vs-status-danger {
+  color: var(--status-danger);
+  font-weight: 500;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .vs-root {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
+  .vs-head-row,
+  .vs-body,
+  .vs-card,
+  .vs-render-dock {
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .vs-tabs {
+    padding: 0 10px;
+  }
+
+  .vs-body {
+    padding: 10px 10px 24px;
+  }
+
+  .vs-card {
+    padding: 10px;
+    overflow: hidden;
+  }
+
+  .vs-card .row,
+  .vs-head-row .row {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .vs-shot-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .vs-shot-poster {
+    width: 100%;
+    height: 120px;
+  }
+
+  .vs-field-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .vs-track-board {
+    max-width: 100%;
+    padding: 8px;
+  }
+
+  .vs-track-lane {
+    min-width: 0;
+  }
+
+  .vs-track-label {
+    width: 36px;
+    font-size: 10.5px;
+  }
+}

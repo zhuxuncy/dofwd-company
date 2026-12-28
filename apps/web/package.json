@@ -1,0 +1,29 @@
+{
+  "name": "@dofwd-company/web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test src/pages/app/chat/markdown-blocks.test.ts src/pages/app/chat/smart-ui/tool-extractors.test.ts src/components/pagination-utils.test.ts",
+    "build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "@dofwd-company/pet-engine": "workspace:*",
+    "@dofwd-company/video-core": "workspace:*",
+    "lucide-react": "^0.540.0",
+    "motion": "^15.0.3",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-router": "^7.8.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.1.0"
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "name": "@dofwd-company/video-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.mts",
+      "default": "./src/index.mjs"
+    },
+    "./dialogue-audio": {
+      "types": "./src/dialogue-audio.d.mts",
+      "default": "./src/dialogue-audio.mjs"
+    },
+    "./dialogue-separation": {
+      "types": "./src/dialogue-separation.d.mts",
+      "default": "./src/dialogue-separation.mjs"
+    },
+    "./narration": {
+      "types": "./src/narration.d.mts",
+      "default": "./src/narration.mjs"
+    },
+    "./sequence": {
+      "types": "./src/sequence.d.mts",
+      "default": "./src/sequence.mjs"
+    },
+    "./speech-cost": {
+      "types": "./src/speech-cost.d.mts",
+      "default": "./src/speech-cost.mjs"
+    }
+  },
+  "scripts": {
+    "build": "node --check src/*.mjs",
+    "typecheck": "echo 'video-core uses hand-written .d.mts declarations'",
+    "test": "node --test src/video-core.test.mjs"
+  }
+}

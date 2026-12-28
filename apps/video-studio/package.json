@@ -1,0 +1,22 @@
+{
+  "name": "@dofwd-company/video-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { "./v1": "./src/service.ts" },
+  "engines": { "node": ">=24.0.0" },
+  "scripts": {
+    "dev": "node --env-file-if-exists=../../.env --watch src/main.ts --dev",
+    "start": "node --env-file-if-exists=../../.env dist/main.js",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "2.6.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "~5.9.3"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "dofwd-company-dsh-runtime",
+  "private": true,
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.2.2-rc.5",
+    "yaml": "^2.7.0"
+  }
+}

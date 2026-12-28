@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+
+mkdir -p "$DSH_HOME/profiles/web" /home/dsh/workspace
+cd /home/dsh/workspace
+
+# Wait for the platform API to write company credentials, preset patch and skills before booting dsh.
+i=0
+while [ ! -f /tmp/dofwd-config-ready ]; do
+  i=$((i + 1))
+  if [ "$i" -gt 300 ]; then
+    echo "Timed out waiting for dofwd-company DSH runtime configuration." >&2
+    exit 1
+  fi
+  sleep 0.05
+done
+
+node /opt/dsh/migrate-profile.mjs
+
+BIND_HOST="$(hostname -i | awk '{print $1}')"
+if [ -z "$BIND_HOST" ]; then
+  BIND_HOST="127.0.0.1"
+fi
+
+PUBLIC_URL="${DOFWD_DSH_PUBLIC_URL:-http://127.0.0.1:3200/}"
+TRUSTED_ARGS="--trusted-host 127.0.0.1 --trusted-host localhost"
+if [ -n "${DOFWD_DSH_EXTRA_TRUSTED_HOST:-}" ]; then
+  TRUSTED_ARGS="$TRUSTED_ARGS --trusted-host $DOFWD_DSH_EXTRA_TRUSTED_HOST"
+fi
+
+# shellcheck disable=SC2086
+exec /opt/dsh/node_modules/.bin/dsh --profile web --no-open \
+  --host "$BIND_HOST" \
+  --port 3080 \
+  --public-url "$PUBLIC_URL" \
+  $TRUSTED_ARGS

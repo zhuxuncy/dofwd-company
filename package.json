@@ -1,0 +1,29 @@
+{
+  "name": "dofwd-company",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "pnpm@10.17.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --stream -r run dev",
+    "dev:lan": "DOFWD_COMPANY_WEB_HOST=0.0.0.0 pnpm --parallel --stream -r run dev",
+    "dev:web": "pnpm --filter @dofwd-company/web dev",
+    "dev:api": "pnpm --filter @dofwd-company/api dev",
+    "dev:worker": "pnpm --filter @dofwd-company/worker dev",
+    "dev:gateway": "pnpm --filter @dofwd-company/model-gateway dev",
+    "dev:video": "pnpm --filter @dofwd-company/video-studio dev",
+    "dev:pet-desktop": "pnpm --filter @dofwd-company/pet-desktop start",
+    "build:dsh": "docker build -t dofwd-company-dsh:dev docker/dsh",
+    "db:migrate": "pnpm --filter @dofwd-company/db migrate",
+    "admin:init": "pnpm --filter @dofwd-company/api admin:init",
+    "typecheck": "pnpm -r run typecheck",
+    "build": "pnpm --filter @dofwd-company/contracts build && pnpm --filter @dofwd-company/video-core build && pnpm --filter @dofwd-company/agent-runtime build && pnpm --filter @dofwd-company/db build && pnpm --filter @dofwd-company/governance build && pnpm --filter @dofwd-company/pet-engine build && pnpm --filter @dofwd-company/video-studio build && pnpm --filter @dofwd-company/api build && pnpm --filter @dofwd-company/worker build && pnpm --filter @dofwd-company/model-gateway build && pnpm --filter @dofwd-company/web build && pnpm --filter @dofwd-company/pet-desktop build",
+    "test": "pnpm run test:unit && pnpm run test:video && pnpm run test:integration",
+    "test:unit": "pnpm --filter @dofwd-company/governance test",
+    "test:video": "pnpm --filter @dofwd-company/video-core test && pnpm --filter @dofwd-company/video-studio test",
+    "test:integration": "pnpm --filter @dofwd-company/api test:integration"
+  }
+}

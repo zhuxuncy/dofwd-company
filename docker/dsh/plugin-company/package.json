@@ -1,0 +1,11 @@
+{
+  "name": "@dofwd-company/dsh-plugin-company",
+  "description": "Reload company-managed DSH patch and inject verified session id into company MCP requests",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  }
+}

@@ -56,3 +56,7 @@ pnpm test:unit          # 纯核心治理规则单元测试
 pnpm test:integration   # 真实 PG + Redis + SeaweedFS 集成与治理反例测试
 pnpm build              # 全量构建
 ```
+
+## 开源协议
+
+本项目采用 [Apache-2.0](LICENSE) 开源协议，第三方组件许可说明见 [NOTICE](NOTICE)。

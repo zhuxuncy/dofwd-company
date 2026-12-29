@@ -29,6 +29,19 @@ test('getModelReasoningProfile covers major vendors and synthetic_mock accuratel
   const qwenPlus = getModelReasoningProfile('qwen', 'qwen-plus');
   assert.equal(qwenPlus.control, 'levels');
   assert.ok(qwenPlus.efforts && 'medium' in qwenPlus.efforts);
+  assert.deepEqual(qwenPlus.modalities, ['text']);
+
+  const qwen4Max = getModelReasoningProfile('qwen', 'qwen4-max');
+  assert.equal(qwen4Max.control, 'levels');
+  assert.equal(qwen4Max.contextWindow, 1_000_000);
+  assert.equal(qwen4Max.maxTokens, 131_072);
+  assert.deepEqual(qwen4Max.modalities, ['text', 'image']);
+
+  const qwen37Max = getModelReasoningProfile('qwen', 'qwen3.7-max');
+  assert.deepEqual(qwen37Max.modalities, ['text']);
+
+  const customVlm = getModelReasoningProfile('custom', 'my-vlm');
+  assert.deepEqual(customVlm.modalities, ['text', 'image']);
 
   const gpt5 = getModelReasoningProfile('openai', 'gpt-5');
   assert.equal(gpt5.control, 'levels');

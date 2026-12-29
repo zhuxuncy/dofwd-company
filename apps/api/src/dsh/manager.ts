@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -40,7 +40,10 @@ const OWNER_LABEL = 'org.dofwd.company-dsh';
 const ENTERPRISE_LABEL = 'org.dofwd.enterprise';
 const SCOPE_LABEL = 'org.dofwd.environment';
 const PRESET_SCHEMA_LABEL = 'com.dofwd.dsh.preset_schema';
-const CURRENT_PRESET_SCHEMA = 'req058-direct-image-v1';
+const CURRENT_PRESET_SCHEMA = 'req064-creation-workflow-storyboard-v1';
+const SAFE_PREVIEW_FILENAME_RE = /^[a-zA-Z0-9._-]{1,80}\.(png|jpg|jpeg|webp)$/;
+const MAX_VISUAL_PREVIEWS_KEPT = 30;
+const VISUAL_PREVIEW_DIR_NAME = '.visual-previews';
 
 function findRepoRoot(): string {
   let current = dirname(fileURLToPath(import.meta.url));
@@ -1101,6 +1104,107 @@ export class CompanyDshManager {
       dataUri: `data:${detected};base64,${base64}`,
       attachment: matched.publicInfo,
     };
+  }
+
+  /**
+   * Persists a rendered/generated image into the enterprise DSH workspace `.visual-previews/`
+   * directory so DSH's built-in `read_image` tool can inspect the real pixels.
+   * Returns `null` when the container is not running or on best-effort write failure.
+   */
+  async writeWorkspacePreviewFile(
+    enterpriseId: string,
+    filename: string,
+    buffer: Buffer,
+  ): Promise<string | null> {
+    const safeName = filename.trim();
+    if (!SAFE_PREVIEW_FILENAME_RE.test(safeName) || safeName.includes('..')) {
+      throw new DomainError('VALIDATION_ERROR', '预览文件名不合法（禁止路径穿越）', {
+        operation: 'dsh.preview.write',
+        field: 'filename',
+      });
+    }
+    if (buffer.length === 0 || buffer.length > 12 * 1024 * 1024) {
+      throw new DomainError('VALIDATION_ERROR', '预览图片体积须在 12MB 以内', {
+        operation: 'dsh.preview.write',
+      });
+    }
+
+    if (this.#mode === 'stub') {
+      const homeDir = this.#instances.get(enterpriseId)?.homeDir;
+      if (!homeDir) return null;
+      try {
+        const previewDir = join(homeDir, 'workspace', VISUAL_PREVIEW_DIR_NAME);
+        mkdirSync(previewDir, { recursive: true, mode: 0o700 });
+        const targetPath = join(previewDir, safeName);
+        const tmpPath = join(previewDir, `.tmp-${randomUUID()}`);
+        writeFileSync(tmpPath, buffer, { mode: 0o644 });
+        try {
+          renameSync(tmpPath, targetPath);
+        } finally {
+          rmSync(tmpPath, { force: true });
+        }
+        const entries = readdirSync(previewDir)
+          .filter((name) => !name.startsWith('.tmp-'))
+          .map((name) => ({ name, mtimeMs: statSync(join(previewDir, name)).mtimeMs }))
+          .sort((a, b) => b.mtimeMs - a.mtimeMs);
+        for (const stale of entries.slice(MAX_VISUAL_PREVIEWS_KEPT)) {
+          rmSync(join(previewDir, stale.name), { force: true });
+        }
+        return targetPath;
+      } catch {
+        return null;
+      }
+    }
+
+    const instanceId = dshCompanyInstanceId(enterpriseId, this.#namespace);
+    const { name } = this.#resourceNames(instanceId);
+    let running = Boolean(this.#instances.get(enterpriseId));
+    if (!running) {
+      try {
+        if (!(await this.#containerExists(name))) return null;
+        const info = await this.#inspectContainer(instanceId);
+        running = info.State.Running;
+      } catch {
+        return null;
+      }
+    }
+    if (!running) return null;
+
+    const inlineScript = [
+      'import { mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";',
+      'import { randomUUID } from "node:crypto";',
+      'import { join } from "node:path";',
+      'const chunks = [];',
+      'for await (const c of process.stdin) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));',
+      'const { filename, base64, maxKeep } = JSON.parse(Buffer.concat(chunks).toString("utf8"));',
+      'if (!/^[a-zA-Z0-9._-]{1,80}\\.(png|jpg|jpeg|webp)$/.test(filename) || filename.includes("..")) process.exit(2);',
+      'const dir = "/home/dsh/workspace/.visual-previews";',
+      'mkdirSync(dir, { recursive: true, mode: 0o755 });',
+      'const target = join(dir, filename);',
+      'const tmp = join(dir, `.tmp-${randomUUID()}`);',
+      'writeFileSync(tmp, Buffer.from(base64, "base64"), { mode: 0o644 });',
+      'try { renameSync(tmp, target); } finally { rmSync(tmp, { force: true }); }',
+      'const files = readdirSync(dir).filter((f) => !f.startsWith(".tmp-")).map((f) => ({ f, t: statSync(join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t);',
+      'for (const s of files.slice(maxKeep)) rmSync(join(dir, s.f), { force: true });',
+      'process.stdout.write(target);',
+    ].join('\n');
+
+    try {
+      const payload = JSON.stringify({
+        filename: safeName,
+        base64: buffer.toString('base64'),
+        maxKeep: MAX_VISUAL_PREVIEWS_KEPT,
+      });
+      const out = await runDocker(
+        ['exec', '-i', name, 'node', '--input-type=module', '-e', inlineScript],
+        payload,
+        15_000,
+      );
+      const writtenPath = out.toString('utf8').trim();
+      return writtenPath || null;
+    } catch {
+      return null;
+    }
   }
 
   async status(enterpriseId: string): Promise<CompanyDshStatus> {

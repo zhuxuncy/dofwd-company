@@ -26,18 +26,53 @@ export interface AuthAdmin {
   isOwner: boolean;
 }
 
-export function setSessionCookie(reply: FastifyReply, name: string, token: string): void {
+export function shouldUseSecureCookie(
+  request?: FastifyRequest,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const override = env.DOFWD_COMPANY_COOKIE_SECURE?.trim().toLowerCase();
+  if (override === 'true') return true;
+  if (override === 'false') return false;
+  if ((env.NODE_ENV ?? '') !== 'production') return false;
+  if (!request) return true;
+
+  const forwardedRaw = request.headers['x-forwarded-proto'];
+  const forwardedFirst = (Array.isArray(forwardedRaw) ? forwardedRaw[0] : forwardedRaw)
+    ?.split(',')[0]
+    ?.trim()
+    .toLowerCase();
+  if (forwardedFirst === 'https') return true;
+  if (forwardedFirst === 'http') return false;
+
+  return request.protocol === 'https';
+}
+
+export function setSessionCookie(
+  reply: FastifyReply,
+  name: string,
+  token: string,
+  request?: FastifyRequest,
+): void {
   reply.setCookie(name, token, {
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: shouldUseSecureCookie(request),
     maxAge: 7 * 24 * 3600,
   });
 }
 
-export function clearSessionCookie(reply: FastifyReply, name: string): void {
-  reply.clearCookie(name, { path: '/' });
+export function clearSessionCookie(
+  reply: FastifyReply,
+  name: string,
+  request?: FastifyRequest,
+): void {
+  reply.clearCookie(name, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: shouldUseSecureCookie(request),
+  });
 }
 
 export async function resolveUser(

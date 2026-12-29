@@ -1,3 +1,4 @@
+import { Eye, EyeOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { apiRequest } from '../../api/client';
@@ -20,8 +21,21 @@ export function RegisterPage() {
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest('/api/auth/me')
+      .then(() => {
+        if (active) navigate(nextPath, { replace: true });
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [navigate, nextPath]);
 
   useEffect(() => {
     apiRequest<{ registrationMode: 'open' | 'invite_only' }>('/api/auth/config')
@@ -33,14 +47,28 @@ export function RegisterPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    const trimmedName = displayName.trim();
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedName) {
+      setError('请填写显示名称');
+      return;
+    }
+    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+      setError('请输入有效邮箱');
+      return;
+    }
+    if (password.length < 8) {
+      setError('密码至少需要 8 位');
+      return;
+    }
     setError('');
     setBusy(true);
     try {
       await apiRequest('/api/auth/register', {
         method: 'POST',
-        body: JSON.stringify({ displayName, email, password, inviteToken }),
+        body: JSON.stringify({ displayName: trimmedName, email: trimmedEmail, password, inviteToken }),
       });
-      navigate(nextPath);
+      navigate(nextPath, { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : '注册失败');
     } finally {
@@ -50,7 +78,7 @@ export function RegisterPage() {
 
   return (
     <div className="auth-page">
-      <form className="auth-card" onSubmit={handleSubmit}>
+      <form className="auth-card" noValidate onSubmit={handleSubmit}>
         <div className="row" style={{ gap: 12 }}>
           <span className="shell-brand-mark" style={{ width: 38, height: 38, borderRadius: 12, fontSize: 15 }}>DC</span>
           <div>
@@ -68,15 +96,52 @@ export function RegisterPage() {
         {error && <div className="alert-box alert-error">{error}</div>}
         <label className="ui-label">
           显示名称
-          <input className="ui-input" required placeholder="例如：张明" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+          <input
+            className="ui-input"
+            placeholder="例如：张明"
+            value={displayName}
+            onChange={(e) => {
+              setDisplayName(e.target.value);
+              if (error) setError('');
+            }}
+          />
         </label>
         <label className="ui-label">
           邮箱
-          <input className="ui-input" type="email" required placeholder="you@company.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <input
+            className="ui-input"
+            type="email"
+            autoComplete="email"
+            placeholder="you@company.com"
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              if (error) setError('');
+            }}
+          />
         </label>
         <label className="ui-label">
           密码（至少 8 位）
-          <input className="ui-input" type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} />
+          <div className="auth-password-wrap">
+            <input
+              className="ui-input"
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (error) setError('');
+              }}
+            />
+            <button
+              type="button"
+              className="auth-password-toggle"
+              aria-label={showPassword ? '隐藏密码' : '显示密码'}
+              onClick={() => setShowPassword((v) => !v)}
+            >
+              {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </div>
         </label>
         <button className="ui-btn ui-btn-primary" type="submit" disabled={busy || blockedInviteOnly}>
           {busy ? '注册中…' : inviteToken ? '接受邀请并注册' : '注册并进入'}

@@ -1,11 +1,17 @@
 import {
   DomainError,
+  extractExternalPostIdFromUrl,
   resolveEffectivePermissions,
+  validatePublishUrl,
+  visualStoryboardSchema,
   type ActorKind,
   type CampaignStatus,
   type ChannelAdapterMode,
   type ConversionEventKind,
+  type CreativeArchetype,
+  type CreationStage,
   type ReviewDecision,
+  type VisualStoryboardSpec,
 } from '@dofwd-company/contracts';
 import {
   actors,
@@ -2663,5 +2669,356 @@ export async function recordReviewOpinion(
       metadata: { verdictSuggestion: input.verdictSuggestion, advisoryOnly: true },
     });
     return updated;
+  });
+}
+
+export async function saveCampaignStoryboard(
+  db: AppDatabase,
+  input: {
+    enterpriseId: string;
+    campaignId: string;
+    userId: string;
+    storyboard: VisualStoryboardSpec;
+    confirmedByUser?: boolean;
+  },
+) {
+  const parsed = visualStoryboardSchema.safeParse(input.storyboard);
+  if (!parsed.success) {
+    throw new DomainError(
+      'VALIDATION_ERROR',
+      `图片组企划参数有误：${parsed.error.issues[0]?.message ?? '请检查 slots 与整组叙事字段'}`,
+      { operation: 'campaign.storyboard.save' },
+    );
+  }
+  const nowIso = new Date().toISOString();
+  const isConfirmed = Boolean(input.confirmedByUser || parsed.data.autoRunAll);
+
+  return db.transaction(async (tx) => {
+    const [camp] = await tx
+      .select()
+      .from(campaigns)
+      .where(and(eq(campaigns.id, input.campaignId), eq(campaigns.enterpriseId, input.enterpriseId)));
+    if (!camp) {
+      throw new DomainError('NOT_FOUND', '推广活动不存在', { operation: 'campaign.storyboard.save' });
+    }
+    if (camp.status === 'suspended_evidence_revoked') {
+      throw new DomainError('CONFLICT', '活动引用了已撤回证据，暂停修改企划', {
+        operation: 'campaign.storyboard.save',
+      });
+    }
+
+    const prevSlots = camp.visualStoryboardJson?.slots ?? [];
+    const mergedSlots = parsed.data.slots.map((slot) => {
+      const existing = prevSlots.find((s) => s.slotIndex === slot.slotIndex);
+      if (slot.linkedAssetId) return slot;
+      if (existing?.linkedAssetId) {
+        return {
+          ...slot,
+          linkedAssetId: existing.linkedAssetId,
+          status: existing.status,
+        };
+      }
+      return slot;
+    });
+
+    const nextStoryboard: VisualStoryboardSpec = {
+      ...parsed.data,
+      imageCount: mergedSlots.length,
+      confirmedAt: isConfirmed ? parsed.data.confirmedAt || nowIso : null,
+      slots: mergedSlots,
+    };
+    const nextStage: CreationStage = isConfirmed ? 'storyboard_approved' : 'storyboard_draft';
+
+    const [updated] = await tx
+      .update(campaigns)
+      .set({
+        creativeArchetype: nextStoryboard.archetype as CreativeArchetype,
+        creationStage:
+          camp.status === 'in_review' || camp.status === 'approved' || camp.status === 'exported' || camp.status === 'published'
+            ? camp.creationStage
+            : nextStage,
+        visualStoryboardJson: nextStoryboard,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(campaigns.id, camp.id), eq(campaigns.enterpriseId, input.enterpriseId)))
+      .returning();
+
+    await appendAuditLog(tx, {
+      enterpriseId: input.enterpriseId,
+      scope: 'enterprise',
+      actorType: 'user',
+      actorId: input.userId,
+      action: 'campaign.storyboard_saved',
+      targetType: 'campaign',
+      targetId: camp.id,
+      outcome: 'allowed',
+      metadata: {
+        archetype: nextStoryboard.archetype,
+        imageCount: nextStoryboard.imageCount,
+        visualMood: nextStoryboard.visualMood,
+        stage: nextStage,
+        autoRunAll: nextStoryboard.autoRunAll,
+      },
+    });
+    return updated ?? camp;
+  });
+}
+
+export async function advanceCampaignCreationStage(
+  db: AppDatabase,
+  input: {
+    enterpriseId: string;
+    campaignId: string;
+    userId: string;
+    step: 'confirm_copy' | 'confirm_storyboard' | 'enable_auto_run';
+  },
+) {
+  return db.transaction(async (tx) => {
+    const [camp] = await tx
+      .select()
+      .from(campaigns)
+      .where(and(eq(campaigns.id, input.campaignId), eq(campaigns.enterpriseId, input.enterpriseId)));
+    if (!camp) {
+      throw new DomainError('NOT_FOUND', '推广活动不存在', { operation: 'campaign.stage.advance' });
+    }
+    if (camp.status === 'suspended_evidence_revoked') {
+      throw new DomainError('CONFLICT', '活动引用了已撤回证据，暂停推进流程', {
+        operation: 'campaign.stage.advance',
+      });
+    }
+
+    const now = new Date();
+    let nextStage: CreationStage = camp.creationStage ?? 'brief';
+    let nextStoryboard: VisualStoryboardSpec | null = camp.visualStoryboardJson ?? null;
+
+    if (input.step === 'confirm_copy') {
+      if (!camp.copyHeadline?.trim() || !camp.copyBody?.trim()) {
+        throw new DomainError('VALIDATION_ERROR', '请先保存文案标题与正文，再确认进入配图规划', {
+          operation: 'campaign.stage.advance',
+        });
+      }
+      nextStage = 'copy_approved';
+    } else if (input.step === 'confirm_storyboard') {
+      if (!nextStoryboard || nextStoryboard.slots.length === 0) {
+        throw new DomainError('VALIDATION_ERROR', '尚未保存图片组企划表，无法确认进入出图阶段', {
+          operation: 'campaign.stage.advance',
+        });
+      }
+      nextStoryboard = {
+        ...nextStoryboard,
+        confirmedAt: nextStoryboard.confirmedAt || now.toISOString(),
+      };
+      nextStage = 'storyboard_approved';
+    } else if (input.step === 'enable_auto_run') {
+      if (nextStoryboard) {
+        nextStoryboard = {
+          ...nextStoryboard,
+          autoRunAll: true,
+          confirmedAt: nextStoryboard.confirmedAt || now.toISOString(),
+        };
+      }
+      nextStage = nextStoryboard ? 'storyboard_approved' : 'copy_approved';
+    }
+
+    const [updated] = await tx
+      .update(campaigns)
+      .set({
+        creationStage: nextStage,
+        ...(nextStoryboard !== null ? { visualStoryboardJson: nextStoryboard } : {}),
+        updatedAt: now,
+      })
+      .where(and(eq(campaigns.id, camp.id), eq(campaigns.enterpriseId, input.enterpriseId)))
+      .returning();
+
+    await appendAuditLog(tx, {
+      enterpriseId: input.enterpriseId,
+      scope: 'enterprise',
+      actorType: 'user',
+      actorId: input.userId,
+      action: 'campaign.creation_stage_advanced',
+      targetType: 'campaign',
+      targetId: camp.id,
+      outcome: 'allowed',
+      metadata: { step: input.step, nextStage },
+    });
+    return updated ?? camp;
+  });
+}
+
+export async function backfillCampaignPublishUrl(
+  db: AppDatabase,
+  input: {
+    enterpriseId: string;
+    campaignId: string;
+    userId: string;
+    publishedUrl: string;
+    externalPostId?: string;
+    actualSpendUnits?: number;
+    notes?: string;
+  },
+) {
+  let safeUrl: string;
+  try {
+    safeUrl = validatePublishUrl(input.publishedUrl);
+  } catch (err) {
+    throw new DomainError('VALIDATION_ERROR', err instanceof Error ? err.message : '发布链接不合法', {
+      operation: 'campaign.backfill_url',
+      field: 'publishedUrl',
+    });
+  }
+  const resolvedExternalPostId =
+    input.externalPostId?.trim() || extractExternalPostIdFromUrl(safeUrl) || null;
+
+  return db.transaction(async (tx) => {
+    const locked = await tx.execute(
+      sql`SELECT * FROM campaigns WHERE id = ${input.campaignId} AND enterprise_id = ${input.enterpriseId} FOR UPDATE`,
+    );
+    const row = locked.rows[0] as
+      | {
+          id: string;
+          status: string;
+          published_at: Date | null;
+          published_url: string | null;
+          external_post_id: string | null;
+          project_code: string;
+          channel: string;
+          adapter_mode: string;
+        }
+      | undefined;
+    if (!row) {
+      throw new DomainError('NOT_FOUND', '推广活动不存在', { operation: 'campaign.backfill_url' });
+    }
+    if (!['approved', 'exported', 'published'].includes(row.status)) {
+      throw new DomainError(
+        'CONFLICT',
+        `当前活动状态为「${row.status}」，仅已批准（approved）、已导出（exported）或已发布（published）活动可回填真实发布链接`,
+        { operation: 'campaign.backfill_url' },
+      );
+    }
+
+    const now = new Date();
+    const [updatedCamp] = await tx
+      .update(campaigns)
+      .set({
+        status: 'published',
+        creationStage: 'published',
+        publishedUrl: safeUrl,
+        externalPostId: resolvedExternalPostId,
+        publishedAt: row.published_at ?? now,
+        updatedAt: now,
+      })
+      .where(and(eq(campaigns.id, input.campaignId), eq(campaigns.enterpriseId, input.enterpriseId)))
+      .returning();
+
+    const actions = await tx
+      .select()
+      .from(channelActions)
+      .where(and(eq(channelActions.enterpriseId, input.enterpriseId), eq(channelActions.campaignId, row.id)))
+      .orderBy(desc(channelActions.createdAt))
+      .limit(1);
+    const latestAction = actions[0];
+    if (latestAction) {
+      await tx
+        .update(channelActions)
+        .set({
+          status: 'published',
+          publishedUrl: safeUrl,
+          externalPostId: resolvedExternalPostId,
+          ...(input.actualSpendUnits !== undefined ? { actualSpendUnits: input.actualSpendUnits } : {}),
+          receiptJson: {
+            ...latestAction.receiptJson,
+            backfilledAt: now.toISOString(),
+            ...(input.notes ? { notes: input.notes } : {}),
+          },
+          updatedAt: now,
+        })
+        .where(eq(channelActions.id, latestAction.id));
+    }
+
+    await appendAuditLog(tx, {
+      enterpriseId: input.enterpriseId,
+      scope: 'enterprise',
+      actorType: 'user',
+      actorId: input.userId,
+      action: 'campaign.publish_url_backfilled',
+      targetType: 'campaign',
+      targetId: row.id,
+      outcome: 'allowed',
+      metadata: {
+        previousStatus: row.status,
+        publishedUrl: safeUrl,
+        externalPostId: resolvedExternalPostId,
+      },
+    });
+    return updatedCamp!;
+  });
+}
+
+export async function updateCampaignMetadataAndTags(
+  db: AppDatabase,
+  input: {
+    enterpriseId: string;
+    campaignId: string;
+    userId: string;
+    title?: string;
+    tags?: string[];
+  },
+) {
+  const nextTitle = input.title?.trim();
+  const nextTags = input.tags
+    ? [...new Set(input.tags.map((t) => t.trim().replace(/^#+/, '')).filter(Boolean))].slice(0, 12)
+    : undefined;
+  if (!nextTitle && nextTags === undefined) {
+    throw new DomainError('VALIDATION_ERROR', '请至少提供要更新的活动列表标题（title）或话题标签（tags）', {
+      operation: 'campaign.metadata.update',
+    });
+  }
+
+  return db.transaction(async (tx) => {
+    const [camp] = await tx
+      .select()
+      .from(campaigns)
+      .where(and(eq(campaigns.id, input.campaignId), eq(campaigns.enterpriseId, input.enterpriseId)));
+    if (!camp) {
+      throw new DomainError('NOT_FOUND', '推广活动不存在', { operation: 'campaign.metadata.update' });
+    }
+    if (camp.status === 'suspended_evidence_revoked') {
+      throw new DomainError('CONFLICT', '活动引用了已撤回证据，暂停修改元数据', {
+        operation: 'campaign.metadata.update',
+      });
+    }
+
+    const prevDeliverables = (camp.deliverablesJson ?? {}) as Record<string, unknown>;
+    const updatedDeliverables =
+      nextTags !== undefined
+        ? { ...prevDeliverables, tags: nextTags, hashtags: nextTags }
+        : prevDeliverables;
+
+    const [updated] = await tx
+      .update(campaigns)
+      .set({
+        ...(nextTitle ? { title: nextTitle } : {}),
+        ...(nextTags !== undefined ? { deliverablesJson: updatedDeliverables } : {}),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(campaigns.id, camp.id), eq(campaigns.enterpriseId, input.enterpriseId)))
+      .returning();
+
+    await appendAuditLog(tx, {
+      enterpriseId: input.enterpriseId,
+      scope: 'enterprise',
+      actorType: 'user',
+      actorId: input.userId,
+      action: 'campaign.metadata_updated',
+      targetType: 'campaign',
+      targetId: camp.id,
+      outcome: 'allowed',
+      metadata: {
+        titleChanged: Boolean(nextTitle && nextTitle !== camp.title),
+        tagCount: nextTags?.length ?? null,
+        preservedStatus: camp.status,
+      },
+    });
+    return updated ?? camp;
   });
 }

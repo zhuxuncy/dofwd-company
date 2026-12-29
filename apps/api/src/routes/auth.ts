@@ -105,7 +105,7 @@ export function registerAuthRoutes(
     });
 
     const token = await deps.redis.createSession('user', user.id);
-    setSessionCookie(reply, USER_COOKIE, token);
+    setSessionCookie(reply, USER_COOKIE, token, request);
     return reply.code(201).send({ user });
   });
 
@@ -117,14 +117,14 @@ export function registerAuthRoutes(
     }
 
     const token = await deps.redis.createSession('user', user.id);
-    setSessionCookie(reply, USER_COOKIE, token);
+    setSessionCookie(reply, USER_COOKIE, token, request);
     return reply.send({ user: { id: user.id, email: user.email, displayName: user.displayName } });
   });
 
   app.post('/api/auth/logout', async (request, reply) => {
     const token = request.cookies[USER_COOKIE];
     if (token) await deps.redis.deleteSession('user', token);
-    clearSessionCookie(reply, USER_COOKIE);
+    clearSessionCookie(reply, USER_COOKIE, request);
     return reply.send({ ok: true });
   });
 
@@ -144,7 +144,7 @@ export function registerAuthRoutes(
     }
 
     const token = await deps.redis.createSession('admin', admin.id);
-    setSessionCookie(reply, ADMIN_COOKIE, token);
+    setSessionCookie(reply, ADMIN_COOKIE, token, request);
     return reply.send({
       admin: {
         id: admin.id,
@@ -158,7 +158,7 @@ export function registerAuthRoutes(
   app.post('/api/admin/auth/logout', async (request, reply) => {
     const token = request.cookies[ADMIN_COOKIE];
     if (token) await deps.redis.deleteSession('admin', token);
-    clearSessionCookie(reply, ADMIN_COOKIE);
+    clearSessionCookie(reply, ADMIN_COOKIE, request);
     return reply.send({ ok: true });
   });
 

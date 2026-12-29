@@ -28,6 +28,7 @@ import { z } from 'zod';
 import type { ModelGatewayClient } from './gateway-client.js';
 import type { StorageService } from './s3.js';
 import { loadRuntimeSkillAssets } from './skill-runtime-assets.js';
+import { resolveBrandVisualPalette } from './visual-card-renderer.js';
 
 export type ProductProfileView = NonNullable<Awaited<ReturnType<typeof getProductProfile>>>;
 
@@ -136,6 +137,8 @@ function extractJsonObject<T>(rawText: string): T | null {
 export function formatProductProfileForPrompt(profile: ProductProfileView | null): string {
   if (!profile) return '未配置产品档案（请仅基于活动简报与有效证据输出，不要编造未验证参数）。';
   const props = profile.valueProps.map((v) => `- ${v.title}：${v.detail}`).join('\n');
+  const palette = resolveBrandVisualPalette(profile.brandDefaultTheme ?? 'glass', profile.brandAccent);
+  const visualRuleLine = `品牌视觉规范（默认主题 ${palette.theme}，字体 ${profile.brandFontStyle || 'modern_sans'}）：${palette.promptPaletteLine}`;
   return [
     `产品名称：${profile.productName}`,
     profile.tagline ? `一句话定位：${profile.tagline}` : '',
@@ -147,6 +150,7 @@ export function formatProductProfileForPrompt(profile: ProductProfileView | null
     profile.useCases.length ? `典型场景：${profile.useCases.join('；')}` : '',
     profile.differentiators.length ? `差异化优势：${profile.differentiators.join('；')}` : '',
     profile.brandTone ? `品牌口吻：${profile.brandTone}` : '',
+    visualRuleLine,
     profile.ctaText ? `推荐 CTA：${profile.ctaText}` : '',
     profile.operatingPrinciples?.length
       ? `经营取舍原则（L1 硬红线）：\n${profile.operatingPrinciples.map((p) => `- ${p}`).join('\n')}`

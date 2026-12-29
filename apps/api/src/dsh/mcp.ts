@@ -3,13 +3,19 @@ import {
   ADVISORY_ONLY_AI_ROLE_KEYS,
   AI_ROLE_KEYS,
   companyWebSearchInputSchema,
+  CREATIVE_ARCHETYPE_CATALOG,
+  CREATIVE_ARCHETYPES,
   DomainError,
+  getChannelCreationWorkflow,
   normalizeAiRoleKey,
   PERMISSION_LABEL_MAP,
+  productExploreInputSchema,
   renderVisualCardsSchema,
   resolveEffectivePermissions,
+  visualStoryboardSchema,
   type AiRoleKey,
   type ContentFormat,
+  type CreativeArchetype,
   type EnterprisePermission,
   type ImageAspectRatio,
   type MembershipRole,
@@ -30,6 +36,8 @@ import {
   type AppDatabase,
 } from '@dofwd-company/db';
 import {
+  advanceCampaignCreationStage,
+  backfillCampaignPublishUrl,
   buildChatAttachmentMetaKey,
   buildChatAttachmentObjectKey,
   attachWorkspaceFileRecord,
@@ -54,6 +62,7 @@ import {
   listEnterpriseCampaigns,
   listEvidenceWithFiles,
   listMemberTaskQueue,
+  listProductDemoAccounts,
   listVisibleWorkspaceItems,
   postSystemRoomMessage,
   readTextSlice,
@@ -61,9 +70,11 @@ import {
   resolveRuntimeKnowledgeForRole,
   saveBrandLogoAsset,
   saveBrandScreenshotAsset,
+  saveCampaignStoryboard,
   saveMemoryEpisode,
   searchActiveMemoriesForMcp,
   submitCampaignRevision,
+  updateCampaignMetadataAndTags,
   verifyDshGatewayToken,
   verifyEffectiveDutyAuthority,
   listVisibleEpisodes,
@@ -73,6 +84,7 @@ import { and, asc, count, desc, eq, gt, isNull, or } from 'drizzle-orm';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { ChatEventBus } from '../services/chat-events.js';
 import type { ModelGatewayClient } from '../services/gateway-client.js';
+import { exploreProductWithAccount } from '../services/product-explorer.js';
 import type { StorageService } from '../services/s3.js';
 import { fetchSafePublicImage } from '../services/safe-image-fetch.js';
 import { fetchSafePublicWebpage } from '../services/safe-web-fetch.js';
@@ -82,6 +94,7 @@ import {
   loadEnterpriseRasterImage,
   renderAndPersistVisualCards,
 } from '../services/visual-assets-helper.js';
+import { resolveBrandVisualPalette } from '../services/visual-card-renderer.js';
 import {
   executePlatformExtraMcpTool,
   PLATFORM_EXTRA_MCP_TOOLS,
@@ -116,7 +129,8 @@ export interface McpToolDefinition {
 
 export interface CompanyMcpDeps {
   db: AppDatabase;
-  dsh?: Pick<CompanyDshManager, 'listSessionImageAttachments' | 'readSessionImageAttachment'>;
+  dsh?: Pick<CompanyDshManager, 'listSessionImageAttachments' | 'readSessionImageAttachment'> &
+    Partial<Pick<CompanyDshManager, 'writeWorkspacePreviewFile'>>;
   gateway: ModelGatewayClient;
   storage: StorageService;
   chatEvents: ChatEventBus;
@@ -334,6 +348,10 @@ export const COMPANY_MCP_TOOLS: readonly McpToolDefinition[] = [
         targetAudience: { type: 'string', description: '目标受众。' },
         brief: { type: 'string', description: '活动简报与要求。' },
         contentFormat: { type: 'string', description: '可选内容格式。' },
+        creativeArchetype: {
+          type: 'string',
+          description: '可选创作目的原型：promo_poster（推广海报）| product_news（产品快讯）| tutorial_guide（种草教程）| comparison_review（对比评测）| short_opinion（观点短帖）| longform_video（长文/短视频）。传入后将启用分步创作流程与图片组企划护栏。',
+        },
         citedEvidenceIds: { type: 'array', description: '可选引用的有效证据 UUID 列表。' },
       },
       required: ['title', 'channel', 'targetAudience', 'brief'],
@@ -503,9 +521,68 @@ export const COMPANY_MCP_TOOLS: readonly McpToolDefinition[] = [
     },
   },
   {
+    name: 'company_inspect_image',
+    description:
+      '将推广活动配图、工作空间图片、品牌视觉包素材或对话图片附件同步到当前会话预览目录，返回 previewFilePath 供立即调用 read_image 实际查看画面内容（核对中文文字准确度、构图、配色与截图是否完整显示，严禁仅凭字节数猜测）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        assetId: { type: 'string', description: '可选同公司推广活动配图资产 UUID。' },
+        workspaceFileId: { type: 'string', description: '可选工作空间图片文件 UUID。' },
+        brandAssetId: { type: 'string', description: '可选 L1 品牌视觉包 Logo/截图 UUID。' },
+        chatFileId: { type: 'string', description: '可选当前对话上传的图片 attachmentId / fileId。' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'company_list_product_accounts',
+    description:
+      '查询本公司已配置的产品体验账号（仅返回脱敏备注、入口地址、允许域名与登录状态，绝不包含明文账号密码）。在调用 company_explore_product 前先用本工具获取 accountId。',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'company_explore_product',
+    description:
+      '使用平台托管浏览器与加密体验账号自动登录并浏览目标 Web 产品页面（如达人广场、功能详情），支持点击分类/标签/卡片、搜索与滚动，返回结构化功能报告与内部过程观察图路径。注意：过程观察截图仅用于理解产品真实功能与交互，严禁直接作为小红书成品配图。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        accountId: { type: 'string', description: '目标产品体验账号 UUID（由 company_list_product_accounts 返回）。' },
+        startPath: { type: 'string', description: '可选起始路径或 hash 路由，如 #/creator-plaza。' },
+        maxTextChars: { type: 'integer', description: '返回可读正文最大字符数（500–12000，默认 6000）。' },
+        actions: {
+          type: 'array',
+          description: '可选最多 10 步浏览器交互动作数组。',
+          items: {
+            type: 'object',
+            additionalProperties: true,
+            properties: {
+              type: { type: 'string', description: 'goto | click | fill_search | scroll | wait | capture' },
+              target: { type: 'string', description: 'goto 目标路径或白名单 URL' },
+              text: { type: 'string', description: 'click 按可见文本定位' },
+              selector: { type: 'string', description: '可选 CSS 选择器' },
+              value: { type: 'string', description: 'fill_search 搜索词' },
+              direction: { type: 'string', description: 'scroll 方向：down | up' },
+              amountPx: { type: 'integer', description: 'scroll 像素距离（100–2400）' },
+              ms: { type: 'integer', description: 'wait 毫秒数（100–3000）' },
+              label: { type: 'string', description: 'capture 观察图备注' },
+            },
+          },
+        },
+      },
+      required: ['accountId'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'company_design_cards',
     description:
-      '【可选零费用模板兜底 · 仅内容创作专家】使用固定 SVG 模板渲染极简中文文字卡片 PNG。常规营销海报、小红书配图与视觉设计请优先直接调用 company_generate_image 一步出图；仅在公司未配置可用生图模型、生图调用失败，或用户明确要求纯文字极简信息卡时使用。',
+      '【专业杂志级排版 / 零费用模板 · 仅内容创作专家】方向 A 默认使用离线 Chromium HTML/CSS 引擎渲染设计师级原创套图（editorial_cover 杂志主视觉封面 / bento_grid Bento 功能全景 / step_flow 步骤玩法流程 / feature_spotlight 功能结构拆解 / comparison 左右对比 / cta），可传入 AI 生成的无字定制插画 heroImageAssetId、高亮词 highlightWord、标签 tags 与结构化 items（含 icon/badge/tone）。仅当用户明确要求展示原始界面截图时才使用 screenshot_showcase。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -516,6 +593,8 @@ export const COMPANY_MCP_TOOLS: readonly McpToolDefinition[] = [
         brandName: { type: 'string', description: '可选左下角品牌名（默认自动读取 L1）。' },
         brandAccent: { type: 'string', description: '可选品牌强调色（#rrggbb，默认自动读取 L1）。' },
         setFirstAsCover: { type: 'boolean', description: '关联活动时是否将第一张设为封面。' },
+        showPageNumber: { type: 'boolean', description: '是否在右上角绘制页码（默认 false；小红书等自带页码平台严禁默认开启）。' },
+        replaceAssetId: { type: 'string', description: '可选单张原位替换目标资产 UUID（传入时 slides 必须恰好 1 张，系统先生成新图并继承封面标记后再删旧图）。' },
         slides: {
           type: 'array',
           description: '1–8 页卡片配置数组，每项为对象，必填 layout 与 title。',
@@ -523,25 +602,67 @@ export const COMPANY_MCP_TOOLS: readonly McpToolDefinition[] = [
             type: 'object',
             additionalProperties: true,
             properties: {
-              layout: { type: 'string', description: 'cover | bullet_list | comparison | screenshot_showcase | quote | cta' },
+              layout: { type: 'string', description: 'promo_poster | news_brief | stat_highlight | editorial_cover | bento_grid | step_flow | feature_spotlight | comparison | quote | cta | cover | bullet_list | screenshot_showcase' },
               eyebrow: { type: 'string', description: '可选顶部小标签' },
               title: { type: 'string', description: '卡片主标题（建议 ≤16 字）' },
+              highlightWord: { type: 'string', description: '可选标题中需要品牌主色高亮的关键词（须是 title 子串）' },
               subtitle: { type: 'string', description: '可选副标题' },
-              bullets: { type: 'array', items: { type: 'string' }, description: '要点列表（bullet_list / cta 按钮文案）' },
+              statValue: { type: 'string', description: '可选 stat_highlight / promo_poster / news_brief 核心数字或版本徽章（≤24 字）' },
+              statLabel: { type: 'string', description: '可选指标说明或快讯刊头标签（≤40 字）' },
+              ctaText: { type: 'string', description: '可选行动引导文案（用于 promo_poster / bento_grid / cta）' },
+              showPageNumber: { type: 'boolean', description: '可选单页覆盖是否显示页码（默认继承顶层 false）' },
+              pageNumber: { type: 'number', description: '可选开启页码时的当前页号（≥1）' },
+              pageTotal: { type: 'number', description: '可选开启页码时的总页数（≥pageNumber）' },
+              storyboardSlotIndex: { type: 'number', description: '可选对应图片组企划槽位序号（1–9），出图后自动回绑成品到企划卡' },
+              tags: { type: 'array', items: { type: 'string' }, description: '可选 1–5 个关键词胶囊标签' },
+              items: {
+                type: 'array',
+                description: '可选 1–6 个结构化模块（bento_grid / step_flow / feature_spotlight 专用）。',
+                items: {
+                  type: 'object',
+                  additionalProperties: true,
+                  properties: {
+                    title: { type: 'string', description: '模块标题（≤40 字）' },
+                    description: { type: 'string', description: '模块说明（≤110 字）' },
+                    badge: { type: 'string', description: '可选角标文字（如 核心 / 新玩法）' },
+                    icon: { type: 'string', description: '可选图标名：search | sparkles | layers | users | compass | check | star | zap | shield | rocket | heart | bookmark | grid | message | arrow | award | wand | folder | chart | lightbulb' },
+                    tone: { type: 'string', description: '可选色阶：blue | lavender | pink | mint | neutral' },
+                  },
+                },
+              },
+              bullets: { type: 'array', items: { type: 'string' }, description: '要点列表（bullet_list / cta 按钮文案 / screenshot_showcase 截图下方 1–3 条大字图注）' },
               leftTitle: { type: 'string', description: 'comparison 左栏标题' },
               leftItems: { type: 'array', items: { type: 'string' }, description: 'comparison 左栏条目' },
               rightTitle: { type: 'string', description: 'comparison 右栏标题' },
               rightItems: { type: 'array', items: { type: 'string' }, description: 'comparison 右栏条目' },
               quoteAuthor: { type: 'string', description: 'quote 署名' },
               footer: { type: 'string', description: '可选底部注脚' },
+              heroImageAssetId: { type: 'string', description: '可选 AI 生成无字主视觉插画 assetId（优先用于 editorial_cover / bento_grid / step_flow / feature_spotlight）' },
+              heroImageWorkspaceFileId: { type: 'string', description: '可选工作空间主视觉插画文件 ID' },
+              heroImageBrandAssetId: { type: 'string', description: '可选 L1 品牌视觉包主视觉插画 assetId' },
+              heroImageChatFileId: { type: 'string', description: '可选当前对话附件主视觉插画 fileId' },
               backgroundAssetId: { type: 'string', description: '可选无字 AI 底图 assetId' },
               backgroundWorkspaceFileId: { type: 'string', description: '可选工作空间底图文件 ID' },
               backgroundBrandAssetId: { type: 'string', description: '可选 L1 品牌视觉包底图 assetId' },
               backgroundChatFileId: { type: 'string', description: '可选当前对话附件底图 fileId' },
-              screenshotAssetId: { type: 'string', description: '可选产品截图 assetId' },
+              screenshotAssetId: { type: 'string', description: '可选产品截图 assetId（仅 screenshot_showcase）' },
               screenshotWorkspaceFileId: { type: 'string', description: '可选工作空间截图文件 ID' },
               screenshotBrandAssetId: { type: 'string', description: '可选 L1 产品截图库 assetId' },
               screenshotChatFileId: { type: 'string', description: '可选当前对话附件截图 fileId' },
+              screenshotCrop: {
+                type: 'object',
+                description: '可选 screenshot_showcase 无损局部放大裁切区域（归一化 0–1 比例，需同时传 x/y/width/height 且 x+width≤1、y+height≤1），用于把桌面宽截图的重点区域放大到手机可读尺寸。',
+                properties: {
+                  x: { type: 'number', description: '裁切左上角 x 比例（0–0.85）' },
+                  y: { type: 'number', description: '裁切左上角 y 比例（0–0.85）' },
+                  width: { type: 'number', description: '裁切宽度比例（0.15–1）' },
+                  height: { type: 'number', description: '裁切高度比例（0.15–1）' },
+                },
+              },
+              screenshotFit: {
+                type: 'string',
+                description: '可选 screenshot_showcase 贴合模式：adaptive（默认，画框按原图/裁切比例贴合无上下大白边）| cover | contain',
+              },
             },
           },
         },
@@ -570,6 +691,100 @@ export const COMPANY_MCP_TOOLS: readonly McpToolDefinition[] = [
         },
       },
       required: ['campaignId', 'headline', 'body'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'company_save_visual_storyboard',
+    description:
+      '保存推广活动的「图片组企划表（Storyboard）」，明确作品创作目的、整组叙事弧线、视觉子风格、张数理由及每张图片的角色/含义/承接递进/读者收获/版式。分步创作模式下必须先落企划再调 company_design_cards。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        campaignId: { type: 'string', description: '目标推广活动 UUID。' },
+        archetype: {
+          type: 'string',
+          description: '创作目的原型：promo_poster | product_news | tutorial_guide | comparison_review | short_opinion | longform_video。',
+        },
+        purposeSummary: { type: 'string', description: '本次作品的创作目的摘要（≤240 字）。' },
+        setNarrative: { type: 'string', description: '整组图片共同表达的主张与递进弧线（≤400 字）。' },
+        visualMood: {
+          type: 'string',
+          description: '视觉子风格：poster_impact | editorial_news | soft_tutorial | crisp_comparison | minimal_post | story_longform。',
+        },
+        recommendedTheme: { type: 'string', description: '推荐主题：glass | editorial | swiss | dark_tech。' },
+        aspectRatio: { type: 'string', description: '画幅比例：3:4 | 16:9 | 1:1 | 9:16 | 4:3。' },
+        countRationale: { type: 'string', description: '为什么决定是这些张数（≤240 字）。' },
+        confirmedByUser: { type: 'boolean', description: '用户是否已在对话中确认该企划（true 时立即进入 storyboard_approved，允许出图）。' },
+        autoRunAll: { type: 'boolean', description: '仅当用户明确要求「一条龙全部做完」时设为 true，跳过中间停顿。' },
+        slots: {
+          type: 'array',
+          description: '每张图片槽位的企划数组（0–9 项；短帖可为 0 项）。',
+          items: {
+            type: 'object',
+            additionalProperties: true,
+            properties: {
+              slotIndex: { type: 'number', description: '槽位序号（从 1 开始）' },
+              role: { type: 'string', description: '该张图在整组里的角色定位（如 钩子封面/全景拆解/步骤玩法/对比收口/行动引导）' },
+              meaning: { type: 'string', description: '该张图具体表达什么意思（≤200 字）' },
+              relationToPrev: { type: 'string', description: '可选：如何承接上一张上下文递进' },
+              readerTakeaway: { type: 'string', description: '读者看完这张的收获或预期动作（≤160 字）' },
+              layout: { type: 'string', description: '选用版式：promo_poster | news_brief | stat_highlight | editorial_cover | bento_grid | step_flow | feature_spotlight | comparison | quote | cta | screenshot_showcase' },
+              visualSpec: { type: 'string', description: '可选画面要点（如 无字概念插画 / 纯排版 / 需贴原截图）' },
+            },
+          },
+        },
+      },
+      required: ['campaignId', 'archetype', 'purposeSummary', 'setNarrative', 'visualMood', 'countRationale', 'slots'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'company_advance_campaign_stage',
+    description: '当用户在对话中明确确认「文案定了」「按企划出图」或「一条龙」时，推进活动创作阶段（仅推进工作流阶段，不自动审批或发布）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        campaignId: { type: 'string', description: '目标推广活动 UUID。' },
+        step: {
+          type: 'string',
+          description: '推进动作：confirm_copy（确认文案）| confirm_storyboard（确认图片组企划）| enable_auto_run（开启一条龙直通）。',
+        },
+      },
+      required: ['campaignId', 'step'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'company_backfill_campaign_publish_url',
+    description: '将用户在对话中提供的真实已发布作品链接（如小红书笔记 URL）直接回填到已批准/已导出/已发布活动上，自动提取外部笔记 ID 并标记为 published 追踪状态。严禁用于未审校草稿。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        campaignId: { type: 'string', description: '目标推广活动 UUID。' },
+        publishedUrl: { type: 'string', description: '真实公开作品 URL（仅限 http/https 公网地址，禁止本地/内网地址）。' },
+        externalPostId: { type: 'string', description: '可选外部笔记/作品 ID（留空时自动从 URL 提取）。' },
+        notes: { type: 'string', description: '可选发布备注。' },
+      },
+      required: ['campaignId', 'publishedUrl'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'company_update_campaign_metadata',
+    description: '受控更新活动的列表标题（title）和/或话题标签（tags），不改动正文 prose；重跑红线检查通过时保留已过审状态，避免无谓二次审批。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        campaignId: { type: 'string', description: '目标推广活动 UUID。' },
+        title: { type: 'string', description: '可选新的活动列表标题。' },
+        tags: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '可选更新后的话题标签列表（最多 12 个）。',
+        },
+      },
+      required: ['campaignId'],
       additionalProperties: false,
     },
   },
@@ -1537,6 +1752,10 @@ export async function executeCompanyMcpTool(
         typeof args.contentFormat === 'string' && args.contentFormat.trim()
           ? (args.contentFormat.trim() as ContentFormat)
           : undefined;
+      const rawArchetype = typeof args.creativeArchetype === 'string' ? args.creativeArchetype.trim() : '';
+      const creativeArchetype = (CREATIVE_ARCHETYPES as readonly string[]).includes(rawArchetype)
+        ? (rawArchetype as CreativeArchetype)
+        : null;
       const citedEvidenceIds = Array.isArray(args.citedEvidenceIds)
         ? args.citedEvidenceIds.map(String).filter(Boolean).slice(0, 30)
         : [];
@@ -1555,21 +1774,73 @@ export async function executeCompanyMcpTool(
         citedEvidenceIds,
         budgetUnits: 1,
       });
+      if (creativeArchetype) {
+        await deps.db
+          .update(campaigns)
+          .set({ creativeArchetype, creationStage: 'brief', updatedAt: new Date() })
+          .where(and(eq(campaigns.id, created.id), eq(campaigns.enterpriseId, actor.enterpriseId)));
+      }
       await linkEntityToSessionThread(deps.db, {
         enterpriseId: actor.enterpriseId,
         dshSessionId: actor.dshSessionId,
         linkedCampaignId: created.id,
       });
-      return { campaign: { id: created.id, title: created.title, status: created.status, channel: created.channel } };
+      const workflow = getChannelCreationWorkflow(channel);
+      return {
+        campaign: {
+          id: created.id,
+          title: created.title,
+          status: created.status,
+          channel: created.channel,
+          creativeArchetype,
+          creationStage: creativeArchetype ? 'brief' : null,
+        },
+        workflow: {
+          label: workflow.label,
+          defaultAspectRatio: workflow.defaultAspectRatio,
+          stages: workflow.stages,
+          ...(creativeArchetype ? { archetypeGuide: CREATIVE_ARCHETYPE_CATALOG[creativeArchetype] } : {}),
+        },
+      };
     }
 
     case 'company_get_brand_assets': {
-      const profile = await getProductProfile(deps.db, actor.enterpriseId);
+      const [profile, brandGuideRows] = await Promise.all([
+        getProductProfile(deps.db, actor.enterpriseId),
+        deps.db
+          .select({
+            id: knowledgeDocs.id,
+            title: knowledgeDocs.title,
+            summary: knowledgeDocs.summary,
+            content: knowledgeDocs.content,
+          })
+          .from(knowledgeDocs)
+          .where(
+            and(
+              eq(knowledgeDocs.enterpriseId, actor.enterpriseId),
+              eq(knowledgeDocs.category, 'brand_guide'),
+              eq(knowledgeDocs.status, 'active'),
+            ),
+          )
+          .orderBy(desc(knowledgeDocs.updatedAt))
+          .limit(3),
+      ]);
+      const brandGuides = brandGuideRows.map((doc) => ({
+        id: doc.id,
+        title: doc.title,
+        summary: doc.summary,
+        content: doc.content.length > 1200 ? `${doc.content.slice(0, 1200)}…` : doc.content,
+      }));
+      const defaultTheme = profile?.brandDefaultTheme ?? 'glass';
+      const brandAccent = profile?.brandAccent ?? '';
+      const visualPalette = resolveBrandVisualPalette(defaultTheme, brandAccent);
       if (!profile) {
         return {
           brandAccent: '',
           brandDefaultTheme: 'glass',
           brandFontStyle: 'modern_sans',
+          visualPalette,
+          brandGuides,
           brandLogo: null,
           brandLogoDark: null,
           brandScreenshots: [],
@@ -1580,6 +1851,8 @@ export async function executeCompanyMcpTool(
         brandAccent: profile.brandAccent,
         brandDefaultTheme: profile.brandDefaultTheme,
         brandFontStyle: profile.brandFontStyle,
+        visualPalette,
+        brandGuides,
         brandLogo: profile.brandLogo
           ? {
               id: profile.brandLogo.id,
@@ -2394,6 +2667,10 @@ export async function executeCompanyMcpTool(
           url = asset.url;
         }
 
+        const previewFilePath = deps.dsh?.writeWorkspacePreviewFile
+          ? await deps.dsh.writeWorkspacePreviewFile(actor.enterpriseId, filename, buffer)
+          : null;
+
         outputs.push({
           workspaceItemId: wsItem.id,
           fileId: wsFileId,
@@ -2403,6 +2680,13 @@ export async function executeCompanyMcpTool(
           prompt: prompt.slice(0, 80),
           referenceCount: loadedRefs.length,
           usedReferenceImages: loadedRefs.length > 0,
+          ...(previewFilePath
+            ? {
+                previewFilePath,
+                inspectionHint:
+                  '请立即调用 read_image(file_path=previewFilePath) 查看成品自检；若发现明显缺陷最多精修 1 轮（总计 ≤2 轮），严禁反复试探主题/比例或翻找本地脚本。',
+              }
+            : {}),
           ...(assetId && camp ? { assetId, campaignId: camp.id } : {}),
         });
       }
@@ -2416,16 +2700,157 @@ export async function executeCompanyMcpTool(
           };
     }
 
+    case 'company_inspect_image': {
+      const assetId = typeof args.assetId === 'string' ? args.assetId.trim() : '';
+      const workspaceFileId =
+        typeof args.workspaceFileId === 'string' ? args.workspaceFileId.trim() : '';
+      const brandAssetId = typeof args.brandAssetId === 'string' ? args.brandAssetId.trim() : '';
+      const chatFileId = typeof args.chatFileId === 'string' ? args.chatFileId.trim() : '';
+      if (!assetId && !workspaceFileId && !brandAssetId && !chatFileId) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          '请至少传入 assetId、workspaceFileId、brandAssetId 或 chatFileId 中的一项',
+          { operation: 'dsh.mcp.inspect_image' },
+        );
+      }
+
+      const dshChatImageReader = deps.dsh
+        ? async (dshSessionId: string, attachmentId: string) => {
+            const loaded = await deps.dsh!.readSessionImageAttachment(
+              actor.enterpriseId,
+              dshSessionId,
+              attachmentId,
+            );
+            return {
+              buffer: loaded.buffer,
+              base64: loaded.base64,
+              mimeType: loaded.mimeType,
+              dataUri: loaded.dataUri,
+            };
+          }
+        : undefined;
+
+      const loaded = await loadEnterpriseRasterImage(
+        deps.db,
+        deps.storage,
+        actor.enterpriseId,
+        {
+          ...(assetId ? { assetId } : {}),
+          ...(workspaceFileId ? { workspaceFileId } : {}),
+          ...(brandAssetId ? { brandAssetId } : {}),
+          ...(chatFileId
+            ? actor.roomId
+              ? {
+                  chatFileId: { roomId: actor.roomId, fileId: chatFileId },
+                  dshChatFile: actor.dshSessionId
+                    ? { dshSessionId: actor.dshSessionId, attachmentId: chatFileId }
+                    : null,
+                }
+              : {
+                  dshChatFile: { dshSessionId: actor.dshSessionId, attachmentId: chatFileId },
+                }
+            : {}),
+        },
+        '待检查图片',
+        dshChatImageReader,
+      );
+      if (!loaded) {
+        throw new DomainError('NOT_FOUND', '未找到指定的图片', {
+          operation: 'dsh.mcp.inspect_image',
+        });
+      }
+
+      const sha256 = createHash('sha256').update(loaded.buffer).digest('hex');
+      const ext =
+        loaded.mimeType === 'image/jpeg' ? 'jpg' : loaded.mimeType === 'image/webp' ? 'webp' : 'png';
+      const inspectFilename = `inspect-${sha256.slice(0, 16)}.${ext}`;
+      const previewFilePath = deps.dsh?.writeWorkspacePreviewFile
+        ? await deps.dsh.writeWorkspacePreviewFile(actor.enterpriseId, inspectFilename, loaded.buffer)
+        : null;
+      if (!previewFilePath) {
+        throw new DomainError(
+          'RETRYABLE_INFRA_ERROR',
+          '当前会话预览目录不可用，暂时无法将图片同步至本地供 read_image 查看',
+          { operation: 'dsh.mcp.inspect_image' },
+        );
+      }
+
+      return {
+        previewFilePath,
+        mimeType: loaded.mimeType,
+        sizeBytes: loaded.buffer.byteLength,
+        sha256,
+        nextStep:
+          '请立即调用 read_image(file_path=previewFilePath) 查看画面自检，确认无错别字/乱码、非空白、构图与要求一致后再交付用户。',
+      };
+    }
+
+    case 'company_list_product_accounts': {
+      const accounts = await listProductDemoAccounts(deps.db, actor.enterpriseId);
+      return {
+        accounts: accounts
+          .filter((a) => a.enabled)
+          .map((a) => ({
+            id: a.id,
+            label: a.label,
+            baseUrl: a.baseUrl,
+            allowedHosts: a.allowedHosts,
+            usernameHint: a.usernameHint,
+            lastLoginStatus: a.lastLoginStatus,
+            lastVerifiedAt: a.lastVerifiedAt,
+          })),
+      };
+    }
+
+    case 'company_explore_product': {
+      if (!deps.sessionSecret) {
+        throw new DomainError(
+          'RETRYABLE_INFRA_ERROR',
+          '当前环境缺少会话加密密钥，暂无法解密体验账号启动托管浏览器',
+          { operation: 'dsh.mcp.explore_product' },
+        );
+      }
+      const parsed = productExploreInputSchema.safeParse(args);
+      if (!parsed.success) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          `巡检参数有误：${parsed.error.issues[0]?.message ?? '请检查 accountId 与 actions'}`,
+          { operation: 'dsh.mcp.explore_product' },
+        );
+      }
+      return exploreProductWithAccount({
+        db: deps.db,
+        enterpriseId: actor.enterpriseId,
+        accountId: parsed.data.accountId,
+        sessionSecret: deps.sessionSecret,
+        startPath: parsed.data.startPath,
+        actions: parsed.data.actions,
+        maxTextChars: parsed.data.maxTextChars,
+        allowLocalhostForTest: process.env.DOFWD_COMPANY_ALLOW_LOCALHOST_DEMO === '1',
+        onInspectionScreenshot: deps.dsh?.writeWorkspacePreviewFile
+          ? async (filename, buffer) =>
+              deps.dsh!.writeWorkspacePreviewFile!(actor.enterpriseId, filename, buffer)
+          : undefined,
+      });
+    }
+
     case 'company_design_cards': {
       assertPerm(actor, 'campaign:create');
       const rawSlides = Array.isArray(args.slides) ? (args.slides as Array<Record<string, unknown>>) : [];
+      const requestedTheme = typeof args.theme === 'string' && args.theme.trim() ? args.theme.trim() : undefined;
+      const defaultProfile = requestedTheme ? null : await getProductProfile(deps.db, actor.enterpriseId);
       const parsed = renderVisualCardsSchema.safeParse({
-        theme: args.theme ?? 'glass',
+        theme: requestedTheme ?? defaultProfile?.brandDefaultTheme ?? 'glass',
         fontStyle: typeof args.fontStyle === 'string' ? args.fontStyle : undefined,
         aspectRatio: args.aspectRatio ?? '3:4',
         brandName: typeof args.brandName === 'string' ? args.brandName : undefined,
         brandAccent: typeof args.brandAccent === 'string' ? args.brandAccent : undefined,
         setFirstAsCover: typeof args.setFirstAsCover === 'boolean' ? args.setFirstAsCover : true,
+        showPageNumber: typeof args.showPageNumber === 'boolean' ? args.showPageNumber : false,
+        replaceAssetId:
+          typeof args.replaceAssetId === 'string' && args.replaceAssetId.trim()
+            ? args.replaceAssetId.trim()
+            : undefined,
         slides: args.slides,
       });
       if (!parsed.success) {
@@ -2465,6 +2890,14 @@ export async function executeCompanyMcpTool(
                 fileId: s.screenshotChatFileId.trim(),
               }
             : null,
+        heroImageChatFileId:
+          typeof s.heroImageChatFileId === 'string' && s.heroImageChatFileId.trim()
+            ? {
+                roomId: actor.roomId,
+                dshSessionId: actor.dshSessionId,
+                fileId: s.heroImageChatFileId.trim(),
+              }
+            : null,
       }));
       const requestedCampaignId = typeof args.campaignId === 'string' ? args.campaignId.trim() : null;
       const camp = requestedCampaignId
@@ -2481,6 +2914,21 @@ export async function executeCompanyMcpTool(
         dutyKey: 'copy',
         operation: 'dsh.mcp.cards',
       });
+      // Enforce 3-step creation workflow guardrail for new archetype-tracked campaigns (allow single-slot replaceAssetId & autoRunAll).
+      if (camp && camp.creativeArchetype && !parsed.data.replaceAssetId) {
+        const sb = camp.visualStoryboardJson;
+        const allowedStage =
+          camp.creationStage === 'storyboard_approved' ||
+          camp.creationStage === 'visuals_ready' ||
+          Boolean(sb?.autoRunAll);
+        if (!sb || sb.slots.length === 0 || !allowedStage) {
+          throw new DomainError(
+            'VALIDATION_ERROR',
+            '该活动处于分步创作流程，请先确认文案并调用 company_save_visual_storyboard 确定整组图片叙事、张数与每张含义（或经用户明确要求一条龙后设为 autoRunAll: true），再调用出图工具。',
+            { operation: 'dsh.mcp.cards' },
+          );
+        }
+      }
       const slides = await renderAndPersistVisualCards({
         db: deps.db,
         storage: deps.storage,
@@ -2492,9 +2940,24 @@ export async function executeCompanyMcpTool(
         permissions: actor.permissions,
         input: parsed.data,
         dshChatImageReader,
+        onSlideRendered: deps.dsh?.writeWorkspacePreviewFile
+          ? async ({ filename, buffer }) =>
+              deps.dsh!.writeWorkspacePreviewFile!(actor.enterpriseId, filename, buffer)
+          : undefined,
         slideChatRefs,
       });
-      return { count: slides.length, campaignId: camp?.id ?? null, slides };
+      const hasPreview = slides.some((s) => Boolean(s.previewFilePath));
+      return {
+        count: slides.length,
+        campaignId: camp?.id ?? null,
+        ...(hasPreview
+          ? {
+              inspectionHint:
+                '请立即调用 read_image(file_path=previewFilePath) 查看成品自检；若发现明显缺陷最多精修 1 轮（总计 ≤2 轮），严禁反复试探主题/比例或翻找本地脚本。',
+            }
+          : {}),
+        slides,
+      };
     }
 
     case 'company_submit_campaign_deliverable': {
@@ -2561,7 +3024,7 @@ export async function executeCompanyMcpTool(
 
       const [movedToReview] = await deps.db
         .update(campaigns)
-        .set({ status: 'in_review', updatedAt: new Date() })
+        .set({ status: 'in_review', creationStage: 'in_review', updatedAt: new Date() })
         .where(and(eq(campaigns.id, existing.id), eq(campaigns.enterpriseId, actor.enterpriseId)))
         .returning();
       const finalCamp = movedToReview ?? updatedCamp;
@@ -2653,6 +3116,169 @@ export async function executeCompanyMcpTool(
         guardrails,
         reviewRoomId,
         reviewMessageId,
+      };
+    }
+
+    case 'company_save_visual_storyboard': {
+      assertPerm(actor, 'campaign:create');
+      const campaignId = typeof args.campaignId === 'string' ? args.campaignId.trim() : '';
+      if (!campaignId) {
+        throw new DomainError('VALIDATION_ERROR', 'campaignId 为必填项', {
+          operation: 'dsh.mcp.storyboard',
+        });
+      }
+      const [camp] = await deps.db
+        .select({ id: campaigns.id, channel: campaigns.channel, projectCode: campaigns.projectCode })
+        .from(campaigns)
+        .where(and(eq(campaigns.id, campaignId), eq(campaigns.enterpriseId, actor.enterpriseId)));
+      if (!camp) {
+        throw new DomainError('NOT_FOUND', '推广活动不存在或无权访问', {
+          operation: 'dsh.mcp.storyboard',
+        });
+      }
+      const rawSlots = Array.isArray(args.slots) ? (args.slots as Array<Record<string, unknown>>) : [];
+      const workflow = getChannelCreationWorkflow(camp.channel);
+      const parsedSb = visualStoryboardSchema.safeParse({
+        archetype: args.archetype,
+        channel: camp.channel,
+        purposeSummary: args.purposeSummary,
+        setNarrative: args.setNarrative,
+        visualMood: args.visualMood,
+        recommendedTheme: typeof args.recommendedTheme === 'string' ? args.recommendedTheme : 'glass',
+        aspectRatio: typeof args.aspectRatio === 'string' ? args.aspectRatio : workflow.defaultAspectRatio,
+        imageCount: rawSlots.length,
+        countRationale: args.countRationale,
+        autoRunAll: Boolean(args.autoRunAll),
+        slots: rawSlots.map((slot, idx) => ({
+          slotIndex: typeof slot.slotIndex === 'number' ? slot.slotIndex : idx + 1,
+          role: slot.role,
+          meaning: slot.meaning,
+          ...(typeof slot.relationToPrev === 'string' ? { relationToPrev: slot.relationToPrev } : {}),
+          readerTakeaway: slot.readerTakeaway,
+          layout: slot.layout,
+          ...(typeof slot.visualSpec === 'string' ? { visualSpec: slot.visualSpec } : {}),
+          status: 'planned',
+        })),
+      });
+      if (!parsedSb.success) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          `图片组企划参数有误：${parsedSb.error.issues[0]?.message ?? '请检查 slots'}`,
+          { operation: 'dsh.mcp.storyboard' },
+        );
+      }
+      const updated = await saveCampaignStoryboard(deps.db, {
+        enterpriseId: actor.enterpriseId,
+        campaignId: camp.id,
+        userId: actor.userId,
+        storyboard: parsedSb.data,
+        confirmedByUser: Boolean(args.confirmedByUser),
+      });
+      return {
+        campaignId: updated.id,
+        creativeArchetype: updated.creativeArchetype,
+        creationStage: updated.creationStage,
+        visualStoryboard: updated.visualStoryboardJson,
+      };
+    }
+
+    case 'company_advance_campaign_stage': {
+      assertPerm(actor, 'campaign:create');
+      const campaignId = typeof args.campaignId === 'string' ? args.campaignId.trim() : '';
+      const step = typeof args.step === 'string' ? args.step.trim() : '';
+      if (!campaignId || !['confirm_copy', 'confirm_storyboard', 'enable_auto_run'].includes(step)) {
+        throw new DomainError('VALIDATION_ERROR', 'campaignId 与合法 step（confirm_copy / confirm_storyboard / enable_auto_run）必填', {
+          operation: 'dsh.mcp.stage_advance',
+        });
+      }
+      const updated = await advanceCampaignCreationStage(deps.db, {
+        enterpriseId: actor.enterpriseId,
+        campaignId,
+        userId: actor.userId,
+        step: step as 'confirm_copy' | 'confirm_storyboard' | 'enable_auto_run',
+      });
+      return {
+        campaignId: updated.id,
+        creationStage: updated.creationStage,
+        visualStoryboard: updated.visualStoryboardJson,
+      };
+    }
+
+    case 'company_backfill_campaign_publish_url': {
+      if (
+        !actor.permissions.includes('campaign:review') &&
+        !actor.permissions.includes('channels:manage') &&
+        actor.role !== 'owner'
+      ) {
+        throw new DomainError('FORBIDDEN', '当前账号缺少「审稿与发布」或「渠道管理」权限，无法回填发布链接', {
+          operation: 'dsh.mcp.backfill_publish_url',
+        });
+      }
+      const campaignId = typeof args.campaignId === 'string' ? args.campaignId.trim() : '';
+      const publishedUrl = typeof args.publishedUrl === 'string' ? args.publishedUrl.trim() : '';
+      const updated = await backfillCampaignPublishUrl(deps.db, {
+        enterpriseId: actor.enterpriseId,
+        campaignId,
+        userId: actor.userId,
+        publishedUrl,
+        externalPostId: typeof args.externalPostId === 'string' ? args.externalPostId : undefined,
+        notes: typeof args.notes === 'string' ? args.notes : undefined,
+      });
+      return {
+        campaignId: updated.id,
+        status: updated.status,
+        publishedUrl: updated.publishedUrl,
+        externalPostId: updated.externalPostId,
+        publishedAt: updated.publishedAt ? updated.publishedAt.toISOString() : null,
+      };
+    }
+
+    case 'company_update_campaign_metadata': {
+      assertPerm(actor, 'campaign:create');
+      const campaignId = typeof args.campaignId === 'string' ? args.campaignId.trim() : '';
+      const title = typeof args.title === 'string' ? args.title.trim() : undefined;
+      const tags = Array.isArray(args.tags)
+        ? args.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 12)
+        : undefined;
+      const [existing] = await deps.db
+        .select({
+          id: campaigns.id,
+          createdByUserId: campaigns.createdByUserId,
+          assigneeUserId: campaigns.assigneeUserId,
+          reviewerUserId: campaigns.reviewerUserId,
+        })
+        .from(campaigns)
+        .where(and(eq(campaigns.id, campaignId), eq(campaigns.enterpriseId, actor.enterpriseId)));
+      if (!existing) {
+        throw new DomainError('NOT_FOUND', '推广活动不存在或无权访问', {
+          operation: 'dsh.mcp.update_metadata',
+        });
+      }
+      const authority = evaluateCampaignEditAuthority({
+        callerUserId: actor.userId,
+        callerRole: actor.role,
+        createdByUserId: existing.createdByUserId,
+        assigneeUserId: existing.assigneeUserId,
+        reviewerUserId: existing.reviewerUserId,
+      });
+      if (!authority.ok) {
+        throw new DomainError(authority.code, authority.message, {
+          operation: 'dsh.mcp.update_metadata',
+        });
+      }
+      const updated = await updateCampaignMetadataAndTags(deps.db, {
+        enterpriseId: actor.enterpriseId,
+        campaignId,
+        userId: actor.userId,
+        title,
+        tags,
+      });
+      const guardrails = await evaluateCampaignGuardrails(deps.db, actor.enterpriseId, campaignId);
+      return {
+        campaignId: updated.id,
+        title: updated.title,
+        status: updated.status,
+        guardrails,
       };
     }
 

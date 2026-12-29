@@ -1090,6 +1090,38 @@ input[type='radio'] {
   gap: 16px;
 }
 
+.auth-password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.auth-password-wrap .ui-input {
+  width: 100%;
+  padding-right: 38px;
+}
+
+.auth-password-toggle {
+  position: absolute;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.auth-password-toggle:hover {
+  color: var(--fg-primary);
+  background: var(--bg-subtle);
+}
+
 /* Template selector cards */
 .tpl-card {
   display: flex;

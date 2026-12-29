@@ -11,26 +11,108 @@ export class ApiError extends Error {
   }
 }
 
+export type AuthSessionScope = 'user' | 'admin';
+
+const authExpiredListeners: Record<AuthSessionScope, Set<() => void>> = {
+  user: new Set(),
+  admin: new Set(),
+};
+
+export function subscribeAuthExpired(scope: AuthSessionScope, listener: () => void): () => void {
+  authExpiredListeners[scope].add(listener);
+  return () => {
+    authExpiredListeners[scope].delete(listener);
+  };
+}
+
+function notifyAuthExpiredIfApplicable(path: string, status: number): void {
+  if (status !== 401) return;
+  const pathname = path.split(/[?#]/, 1)[0] ?? path;
+  if (pathname.startsWith('/api/admin/')) {
+    if (
+      pathname === '/api/admin/auth/login' ||
+      pathname === '/api/admin/auth/logout' ||
+      pathname === '/api/admin/auth/me'
+    ) {
+      return;
+    }
+    for (const listener of authExpiredListeners.admin) listener();
+    return;
+  }
+  if (
+    !pathname.startsWith('/api/') ||
+    pathname === '/api/auth/login' ||
+    pathname === '/api/auth/register' ||
+    pathname === '/api/auth/logout' ||
+    pathname === '/api/auth/me' ||
+    pathname === '/api/auth/config' ||
+    pathname.startsWith('/api/public/')
+  ) {
+    return;
+  }
+  for (const listener of authExpiredListeners.user) listener();
+}
+
+function parseResponsePayload(text: string): { data: Record<string, unknown> | null; parseError: boolean } {
+  if (!text) return { data: null, parseError: false };
+  try {
+    return { data: JSON.parse(text) as Record<string, unknown>, parseError: false };
+  } catch {
+    return { data: null, parseError: true };
+  }
+}
+
+function friendlyHttpFallbackMessage(status: number, fallbackLabel: string): string {
+  if (status === 502 || status === 503 || status === 504) {
+    return '后端服务暂时不可用或正在重启，请稍后重试';
+  }
+  if (status === 401) {
+    return '登录状态已失效，请重新登录';
+  }
+  return `${fallbackLabel} (${status})`;
+}
+
+async function fetchWithNetworkErrorHandling(path: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(path, init);
+  } catch (err) {
+    // Preserve AbortError so callers like EnterpriseDshTransport can handle cancellations cleanly.
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    if (err instanceof Error && err.name === 'AbortError') throw err;
+    throw new ApiError(0, 'NETWORK_ERROR', '无法连接到服务器，请确认后端服务已启动后重试');
+  }
+}
+
+function throwApiErrorFromResponse(
+  path: string,
+  status: number,
+  data: Record<string, unknown> | null,
+  fallbackLabel: string,
+): never {
+  notifyAuthExpiredIfApplicable(path, status);
+  const err = (data?.error as { code?: string; message?: string; details?: Record<string, unknown> } | undefined);
+  throw new ApiError(
+    status,
+    err?.code ?? 'HTTP_ERROR',
+    err?.message ?? friendlyHttpFallbackMessage(status, fallbackLabel),
+    err?.details,
+  );
+}
+
 export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { ...(options.headers as Record<string, string> | undefined) };
   if (options.body !== undefined && !headers['content-type']) {
     headers['content-type'] = 'application/json';
   }
-  const response = await fetch(path, {
+  const response = await fetchWithNetworkErrorHandling(path, {
     ...options,
     headers,
     credentials: 'include',
   });
   const text = await response.text();
-  const data = text ? JSON.parse(text) : null;
+  const { data } = parseResponsePayload(text);
   if (!response.ok) {
-    const err = data?.error;
-    throw new ApiError(
-      response.status,
-      err?.code ?? 'HTTP_ERROR',
-      err?.message ?? `请求失败 (${response.status})`,
-      err?.details,
-    );
+    throwApiErrorFromResponse(path, response.status, data, '请求失败');
   }
   return data as T;
 }
@@ -39,6 +121,37 @@ export interface UserInfo {
   id: string;
   email: string;
   displayName: string;
+}
+
+export type ProductDemoLoginStatus =
+  | 'never'
+  | 'ok'
+  | 'needs_human_verification'
+  | 'auth_failed'
+  | 'error';
+
+export interface ProductDemoAccountView {
+  id: string;
+  enterpriseId: string;
+  label: string;
+  baseUrl: string;
+  loginUrl: string | null;
+  allowedHosts: string[];
+  usernameHint: string;
+  hasPassword: boolean;
+  hasSavedSession: boolean;
+  loginHints: {
+    usernameSelector?: string;
+    passwordSelector?: string;
+    submitSelector?: string;
+    postLoginIndicator?: string;
+  };
+  enabled: boolean;
+  lastLoginStatus: ProductDemoLoginStatus;
+  lastLoginMessage: string | null;
+  lastVerifiedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface AdminInfo {
@@ -470,7 +583,7 @@ export interface ModelRequestRecord {
 }
 
 export async function apiUploadBinary<T>(path: string, file: File): Promise<T> {
-  const response = await fetch(path, {
+  const response = await fetchWithNetworkErrorHandling(path, {
     method: 'POST',
     credentials: 'include',
     headers: {
@@ -481,35 +594,23 @@ export async function apiUploadBinary<T>(path: string, file: File): Promise<T> {
     body: file,
   });
   const text = await response.text();
-  const data = text ? JSON.parse(text) : null;
+  const { data } = parseResponsePayload(text);
   if (!response.ok) {
-    const err = data?.error;
-    throw new ApiError(
-      response.status,
-      err?.code ?? 'HTTP_ERROR',
-      err?.message ?? `上传失败 (${response.status})`,
-      err?.details,
-    );
+    throwApiErrorFromResponse(path, response.status, data, '上传失败');
   }
   return data as T;
 }
 
 export async function apiUploadFormData<T>(path: string, formData: FormData): Promise<T> {
-  const response = await fetch(path, {
+  const response = await fetchWithNetworkErrorHandling(path, {
     method: 'POST',
     credentials: 'include',
     body: formData,
   });
   const text = await response.text();
-  const data = text ? JSON.parse(text) : null;
+  const { data } = parseResponsePayload(text);
   if (!response.ok) {
-    const err = data?.error;
-    throw new ApiError(
-      response.status,
-      err?.code ?? 'HTTP_ERROR',
-      err?.message ?? `上传失败 (${response.status})`,
-      err?.details,
-    );
+    throwApiErrorFromResponse(path, response.status, data, '上传失败');
   }
   return data as T;
 }
@@ -1550,7 +1651,10 @@ export interface TaskThreadCampaignActionPayload {
     | 'review_reject'
     | 'publish_landing_inline'
     | 'backfill_publish_url'
-    | 'request_ai_revision';
+    | 'request_ai_revision'
+    | 'confirm_copy'
+    | 'confirm_storyboard'
+    | 'enable_auto_run';
   rationale?: string;
   overrideGuardrails?: boolean;
   overrideReason?: string;

@@ -10,6 +10,7 @@ import {
   Film,
   Maximize2,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
   X,
 } from 'lucide-react';
@@ -40,6 +41,82 @@ interface AssetItem {
   mimeType?: string;
 }
 
+interface StoryboardSlotView {
+  slotIndex: number;
+  role: string;
+  meaning: string;
+  relationToPrev?: string;
+  readerTakeaway: string;
+  layout: string;
+  visualSpec?: string;
+  linkedAssetId?: string | null;
+  status?: 'planned' | 'rendered' | 'needs_revision';
+}
+
+interface StoryboardView {
+  archetype: string;
+  purposeSummary: string;
+  setNarrative: string;
+  visualMood: string;
+  recommendedTheme?: string;
+  aspectRatio?: string;
+  imageCount: number;
+  countRationale: string;
+  autoRunAll?: boolean;
+  confirmedAt?: string | null;
+  slots: StoryboardSlotView[];
+}
+
+const ARCHETYPE_LABELS: Record<string, string> = {
+  promo_poster: '推广海报',
+  product_news: '产品快讯',
+  tutorial_guide: '种草教程',
+  comparison_review: '对比评测',
+  short_opinion: '观点短评',
+  longform_video: '长文/短视频',
+};
+
+const MOOD_LABELS: Record<string, string> = {
+  poster_impact: '海报强视觉',
+  editorial_news: '快讯刊头风',
+  soft_tutorial: '柔和递进教程',
+  crisp_comparison: '清晰对比评测',
+  minimal_post: '极简观点卡',
+  story_longform: '叙事杂志风',
+};
+
+const LAYOUT_LABELS: Record<string, string> = {
+  promo_poster: '推广海报',
+  news_brief: '产品快讯',
+  stat_highlight: '数据大字报',
+  editorial_cover: '杂志封面',
+  bento_grid: 'Bento 全景',
+  step_flow: '步骤流程',
+  feature_spotlight: '功能拆解',
+  comparison: '左右对比',
+  quote: '金句卡',
+  cta: '结尾引导',
+  cover: '主标题封面',
+  bullet_list: '要点清单',
+  screenshot_showcase: '截图展示',
+};
+
+const WORKFLOW_STEPS = [
+  { key: 'copy', label: '文案' },
+  { key: 'storyboard', label: '图组企划' },
+  { key: 'visuals', label: '出图' },
+  { key: 'review', label: '审校' },
+  { key: 'publish', label: '发布' },
+] as const;
+
+function resolveStepIndex(stage: string, status: string): number {
+  if (status === 'published' || stage === 'published') return 4;
+  if (status === 'in_review' || status === 'approved' || status === 'exported' || stage === 'in_review') return 3;
+  if (stage === 'visuals_ready') return 2;
+  if (stage === 'storyboard_draft' || stage === 'storyboard_approved' || stage === 'copy_approved') return 1;
+  return 0;
+}
+
 export function ThreadArtifactPane({
   open,
   enterpriseId,
@@ -57,6 +134,7 @@ export function ThreadArtifactPane({
   onOpenFullscreen,
   onLoadBlob,
   onCampaignAction,
+  onRequestSlotRedo,
   onRefreshArtifacts,
   onClose,
 }: {
@@ -79,6 +157,7 @@ export function ThreadArtifactPane({
     path: string,
   ) => Promise<{ status: 'too-large'; bytes: number } | { status: 'ok'; blob: Blob; version: string }>;
   onCampaignAction: (payload: TaskThreadCampaignActionPayload) => Promise<void>;
+  onRequestSlotRedo?: (slot: { slotIndex: number; assetId?: string | null; role: string }) => void;
   onRefreshArtifacts: () => Promise<void>;
   onClose: () => void;
 }) {
@@ -117,12 +196,41 @@ export function ThreadArtifactPane({
   const body = typeof camp?.body === 'string' ? camp.body : '';
   const status = typeof camp?.status === 'string' ? camp.status : '';
   const revisionNo = Number(camp?.revisionNo ?? 1);
+  const publishedUrl = typeof camp?.publishedUrl === 'string' && camp.publishedUrl.trim() ? camp.publishedUrl.trim() : '';
+  const creativeArchetype = typeof camp?.creativeArchetype === 'string' ? camp.creativeArchetype : '';
+  const creationStage = typeof camp?.creationStage === 'string' ? camp.creationStage : '';
+  const storyboard = (camp?.visualStoryboard ?? null) as StoryboardView | null;
+  const showStepper = Boolean(creativeArchetype || storyboard || (creationStage && creationStage !== 'brief'));
+  const activeStepIdx = resolveStepIndex(creationStage, status);
   const mediaMode = String(camp?.mediaMode ?? '');
   const isVideoMode = mediaMode === 'video' || camp?.contentFormat === 'short_video';
   const assets = Array.isArray(camp?.assets) ? (camp.assets as AssetItem[]) : [];
   const videoAssets = assets.filter((a) => a.kind === 'video_final' || /\.mp4(\?|$)/i.test(a.url));
   const imageAssets = assets.filter(
     (a) => a.kind !== 'video_final' && a.kind !== 'video_subtitle' && !/\.mp4(\?|$)/i.test(a.url),
+  );
+  const imageAssetById = useMemo(() => {
+    const map = new Map<string, { asset: AssetItem; lightboxIdx: number }>();
+    imageAssets.forEach((asset, idx) => {
+      if (asset.id) map.set(asset.id, { asset, lightboxIdx: idx });
+    });
+    return map;
+  }, [imageAssets]);
+  const linkedSlotAssetIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (storyboard?.slots) {
+      storyboard.slots.forEach((s) => {
+        if (s.linkedAssetId && imageAssetById.has(s.linkedAssetId)) ids.add(s.linkedAssetId);
+      });
+    }
+    return ids;
+  }, [storyboard, imageAssetById]);
+  const unlinkedImageAssets = useMemo(
+    () =>
+      imageAssets
+        .map((asset, lightboxIdx) => ({ asset, lightboxIdx }))
+        .filter(({ asset }) => !asset.id || !linkedSlotAssetIds.has(asset.id)),
+    [imageAssets, linkedSlotAssetIds],
   );
   const lightboxImages = useMemo<LightboxImageItem[]>(
     () =>
@@ -266,12 +374,76 @@ export function ThreadArtifactPane({
                         <div className="tap-meta-sub">
                           <span className="mono">v{revisionNo}</span>
                           {Boolean(camp.channel) && <span>· {String(camp.channel)}</span>}
+                          {creativeArchetype && (
+                            <span className="tap-archetype-chip">
+                              {ARCHETYPE_LABELS[creativeArchetype] ?? creativeArchetype}
+                            </span>
+                          )}
                         </div>
                       </div>
                       <span className={`ui-badge ${isReady ? 'badge-active' : 'badge-brand'}`}>
                         {status === 'published' ? '已发布追踪中' : isReady ? '发布包就绪' : '待审成品'}
                       </span>
                     </div>
+
+                    {showStepper && (
+                      <div className="tap-stepper-card">
+                        <div className="tap-stepper-row" role="list" aria-label="创作阶段进度">
+                          {WORKFLOW_STEPS.map((st, idx) => {
+                            const done = idx < activeStepIdx || (status === 'published' && idx === 4);
+                            const current = idx === activeStepIdx && !done;
+                            return (
+                              <div
+                                key={st.key}
+                                role="listitem"
+                                className={`tap-step ${done ? 'is-done' : ''} ${current ? 'is-current' : ''}`}
+                              >
+                                <span className="tap-step-dot">{done ? '✓' : idx + 1}</span>
+                                <span className="tap-step-label">{st.label}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {creationStage === 'copy_draft' && status === 'draft' && (
+                          <div className="tap-step-action-row">
+                            <span className="tap-step-hint">确认文案后，助手将进入图片组企划。</span>
+                            <button
+                              type="button"
+                              className="ui-btn ui-btn-sm ui-btn-primary"
+                              disabled={busy}
+                              onClick={() => void runAction({ action: 'confirm_copy' })}
+                            >
+                              确认文案，规划配图
+                            </button>
+                          </div>
+                        )}
+                        {creationStage === 'storyboard_draft' && status === 'draft' && storyboard && (
+                          <div className="tap-step-action-row">
+                            <span className="tap-step-hint">核对下方整组叙事与每张企划后确认出图。</span>
+                            <button
+                              type="button"
+                              className="ui-btn ui-btn-sm ui-btn-primary"
+                              disabled={busy}
+                              onClick={() => void runAction({ action: 'confirm_storyboard' })}
+                            >
+                              确认企划，开始出图
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {publishedUrl && (
+                      <a
+                        href={publishedUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="tap-published-link-bar"
+                      >
+                        <ExternalLink size={13} />
+                        <span className="tap-published-link-text">{publishedUrl}</span>
+                      </a>
+                    )}
 
                     {isVideoMode && videoAssets.length === 0 && (
                       <div className="tap-inline-note">
@@ -300,28 +472,99 @@ export function ThreadArtifactPane({
                       />
                     ))}
 
-                    {imageAssets.length > 0 && (
+                    {storyboard && storyboard.slots.length > 0 && (
+                      <section className="tap-storyboard-section" aria-label="图片组企划与成品联动">
+                        <div className="tap-sb-summary">
+                          <div className="tap-sb-head">
+                            <span className="tap-sb-title">图片组企划（{storyboard.slots.length} 张）</span>
+                            <span className="tap-sb-mood">
+                              {MOOD_LABELS[storyboard.visualMood] ?? storyboard.visualMood}
+                            </span>
+                          </div>
+                          <p className="tap-sb-narrative">{storyboard.setNarrative}</p>
+                          <p className="tap-sb-rationale">张数依据：{storyboard.countRationale}</p>
+                        </div>
+
+                        <div className="tap-sb-slots">
+                          {storyboard.slots.map((slot) => {
+                            const matched = slot.linkedAssetId ? imageAssetById.get(slot.linkedAssetId) : undefined;
+                            return (
+                              <div key={slot.slotIndex} className={`tap-sb-card ${matched ? 'is-rendered' : ''}`}>
+                                <div className="tap-sb-card-meta">
+                                  <div className="tap-sb-card-head">
+                                    <span className="tap-sb-index">图 {slot.slotIndex}</span>
+                                    <span className="tap-sb-role">{slot.role}</span>
+                                    <span className="tap-sb-layout">
+                                      {LAYOUT_LABELS[slot.layout] ?? slot.layout}
+                                    </span>
+                                  </div>
+                                  <div className="tap-sb-meaning">{slot.meaning}</div>
+                                  {slot.relationToPrev && (
+                                    <div className="tap-sb-rel">承接：{slot.relationToPrev}</div>
+                                  )}
+                                  <div className="tap-sb-takeaway">收获：{slot.readerTakeaway}</div>
+                                  {onRequestSlotRedo && (
+                                    <div className="tap-sb-actions">
+                                      <button
+                                        type="button"
+                                        className="tap-sb-redo-btn"
+                                        onClick={() =>
+                                          onRequestSlotRedo({
+                                            slotIndex: slot.slotIndex,
+                                            assetId: matched?.asset.id ?? slot.linkedAssetId ?? null,
+                                            role: slot.role,
+                                          })
+                                        }
+                                      >
+                                        <RotateCcw size={11} />
+                                        <span>{matched ? '重做这张' : '生成这张'}</span>
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="tap-sb-card-media">
+                                  {matched ? (
+                                    <button
+                                      type="button"
+                                      className="tap-sb-thumb-btn"
+                                      title="点击查看大图"
+                                      onClick={() => setLightboxIndex(matched.lightboxIdx)}
+                                    >
+                                      <img src={matched.asset.url} alt={`图 ${slot.slotIndex}`} loading="lazy" />
+                                    </button>
+                                  ) : (
+                                    <div className="tap-sb-placeholder">待出图</div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    )}
+
+                    {unlinkedImageAssets.length > 0 && (
                       <div className="tap-asset-grid">
-                        {imageAssets.map((asset, idx) => (
-                          <div key={asset.id ?? `${asset.url}-${idx}`} className="tap-asset-tile">
+                        {unlinkedImageAssets.map(({ asset, lightboxIdx }) => (
+                          <div key={asset.id ?? `${asset.url}-${lightboxIdx}`} className="tap-asset-tile">
                             <button
                               type="button"
                               className="tap-asset-thumb-btn"
                               title="点击查看大图"
-                              aria-label={`放大查看配图 ${idx + 1}`}
-                              onClick={() => setLightboxIndex(idx)}
+                              aria-label={`放大查看配图 ${lightboxIdx + 1}`}
+                              onClick={() => setLightboxIndex(lightboxIdx)}
                             >
-                              <img src={asset.url} alt={`成品 ${idx + 1}`} loading="lazy" />
+                              <img src={asset.url} alt={`成品 ${lightboxIdx + 1}`} loading="lazy" />
                             </button>
                             <div className="tap-asset-foot">
                               <span className="tap-asset-label">
-                                {isVideoMode && videoAssets.length === 0 ? `镜 ${idx + 1}` : `图 ${idx + 1}`}
+                                {isVideoMode && videoAssets.length === 0 ? `镜 ${lightboxIdx + 1}` : `图 ${lightboxIdx + 1}`}
                               </span>
                               <a
                                 href={`${asset.url}?download=1`}
                                 className="tap-asset-dl"
                                 title="下载原图"
-                                aria-label={`下载配图 ${idx + 1}`}
+                                aria-label={`下载配图 ${lightboxIdx + 1}`}
                               >
                                 <Download size={12} />
                               </a>
@@ -602,7 +845,7 @@ export function ThreadArtifactPane({
                         UTM：{publishPack.utmUrl}
                       </div>
                     )}
-                    {status !== 'published' && canReview && (
+                    {canReview && (status !== 'published' || !publishedUrl) && (
                       <div className="tap-backfill-row">
                         <input
                           className="ui-input"
@@ -624,16 +867,18 @@ export function ThreadArtifactPane({
                         >
                           回填链接
                         </button>
-                        <button
-                          type="button"
-                          className="ui-btn ui-btn-sm ui-btn-ghost"
-                          disabled={busy}
-                          onClick={() =>
-                            void runAction({ action: 'backfill_publish_url', markWithoutUrl: true })
-                          }
-                        >
-                          仅标记已发布
-                        </button>
+                        {status !== 'published' && (
+                          <button
+                            type="button"
+                            className="ui-btn ui-btn-sm ui-btn-ghost"
+                            disabled={busy}
+                            onClick={() =>
+                              void runAction({ action: 'backfill_publish_url', markWithoutUrl: true })
+                            }
+                          >
+                            仅标记已发布
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>

@@ -26,7 +26,7 @@ import { AppSelect } from '../../../components/AppSelect';
 import { useToast } from '../../../components/ToastProvider';
 
 const CARD_THEME_OPTIONS: Array<{ value: BrandCardTheme; label: string }> = [
-  { value: 'glass', label: '浅色液态玻璃' },
+  { value: 'glass', label: '清爽浅色（Clean Light）' },
   { value: 'editorial', label: '杂志编辑风' },
   { value: 'swiss', label: '瑞士国际栅格' },
   { value: 'dark_tech', label: '极客深空发布' },
@@ -420,14 +420,14 @@ export function BrandVisualPackSection({
                 className="bvp-color-swatch"
                 aria-label="选择品牌主色"
                 disabled={!canEdit}
-                value={/^#[0-9a-fA-F]{6}$/.test(displayedHex) ? displayedHex : '#4f46e5'}
+                value={/^#[0-9a-fA-F]{6}$/.test(displayedHex) ? displayedHex : '#2b6bff'}
                 onChange={(e) => onCommitStyleChange({ brandAccent: e.target.value.toLowerCase() })}
               />
               <input
                 type="text"
                 className="ui-input mono"
                 style={{ flex: 1, minWidth: 0, height: 34, fontSize: 12.5 }}
-                placeholder="#4f46e5"
+                placeholder="#2b6bff"
                 disabled={!canEdit}
                 value={displayedHex}
                 onChange={(e) => setHexDraft(e.target.value)}

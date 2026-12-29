@@ -166,6 +166,8 @@ export class EnterpriseDshStore {
   #projections: Record<string, unknown> = {};
   #projectionSeq = new Map<string, number>();
   #creatingSessions = new Map<string, Promise<string>>();
+  #pinnedSessionModels = new Set<string>();
+  #runtimeStale = false;
   #wakeGeneration = 0;
   #imageAttachmentUrlCache = new Map<string, Promise<string>>();
   #imageAttachmentObjectUrls = new Set<string>();
@@ -211,6 +213,16 @@ export class EnterpriseDshStore {
     this.#patch({ issue: '' });
   }
 
+  /**
+   * Marks cached model runtime stale after company model settings change.
+   * Clears manual per-thread pins so the updated company default propagates to existing threads and subagents.
+   */
+  invalidateRuntime(): void {
+    this.#runtimeStale = true;
+    this.#pinnedSessionModels.clear();
+    void this.refreshRuntime().catch(() => undefined);
+  }
+
   async refreshRuntime(): Promise<void> {
     if (this.#life.signal.aborted) return;
     const base = `/api/enterprises/${encodeURIComponent(this.enterpriseId)}/dsh`;
@@ -248,6 +260,7 @@ export class EnterpriseDshStore {
       (r) => r.dshSessionId !== nextActiveSid && !loadedArchivedIds.has(r.dshSessionId),
     );
 
+    this.#runtimeStale = false;
     this.#patch({
       runtimeLoaded: true,
       models: runtime.models,
@@ -264,6 +277,27 @@ export class EnterpriseDshStore {
         unloadedArchived,
       ),
     });
+    const activeSid = this.#state.activeSessionId;
+    if (
+      this.#state.connection === 'online' &&
+      activeSid &&
+      !this.#state.conversation.running &&
+      !this.#pinnedSessionModels.has(activeSid) &&
+      runtime.defaultModel &&
+      this.#state.conversation.model?.model !== runtime.defaultModel.model
+    ) {
+      void setSessionModel(
+        this.#transport,
+        { sessionId: activeSid, ...runtime.defaultModel },
+        this.#life.signal,
+      )
+        .then((selected) => {
+          if (this.#state.activeSessionId === activeSid) {
+            this.#patch({ conversation: { ...this.#state.conversation, model: selected } });
+          }
+        })
+        .catch(() => undefined);
+    }
     if (this.#state.connection === 'sleeping' && runtime.status.state === 'running') {
       void this.#transport.probeStatus();
     }
@@ -408,7 +442,11 @@ export class EnterpriseDshStore {
       Boolean(modelId && this.#state.models.some((m) => m.id === modelId));
 
     const currentBefore = this.#state.conversation.model?.model;
-    if (!this.#state.runtimeLoaded || (currentBefore && !isModelKnown(currentBefore))) {
+    if (
+      !this.#state.runtimeLoaded ||
+      this.#runtimeStale ||
+      (currentBefore && !isModelKnown(currentBefore))
+    ) {
       await this.refreshRuntime();
     }
     if (this.#state.models.length === 0) {
@@ -416,14 +454,16 @@ export class EnterpriseDshStore {
     }
 
     const currentId = this.#state.conversation.model?.model;
-    // Wait: if conversation.model is already populated and still active, keep it untouched.
-    if (currentId && isModelKnown(currentId)) {
+    if (this.#pinnedSessionModels.has(sessionId) && currentId && isModelKnown(currentId)) {
       return;
     }
 
     const target = this.#state.defaultModel;
     if (!target) {
       throw new Error('当前默认对话模型或其供应商已停用，请前往「公司模型 → 默认模型」重新选择后再发送。');
+    }
+    if (currentId && currentId === target.model && isModelKnown(currentId)) {
+      return;
     }
 
     let selected: ModelSelection;
@@ -737,6 +777,7 @@ export class EnterpriseDshStore {
         throw this.#friendlyModelError(retryErr);
       }
     }
+    this.#pinnedSessionModels.add(sid);
     if (this.#state.activeSessionId === sid) {
       this.#patch({ conversation: { ...this.#state.conversation, model: selected } });
     }

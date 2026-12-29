@@ -10,6 +10,7 @@ export * from './evidence.js';
 export * from './models.js';
 export * from './pet.js';
 export * from './product-analytics.js';
+export * from './product-demo-accounts.js';
 export * from './quota.js';
 export * from './marketing.js';
 export * from './operations.js';

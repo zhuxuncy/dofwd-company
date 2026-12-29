@@ -19,6 +19,7 @@ import type {
   ProductValueProp,
 } from '../../../api/client';
 import { BrandVisualPackSection, resolveBrandAssetUrl } from './BrandVisualPackSection';
+import { ProductDemoAccountsSection } from './ProductDemoAccountsSection';
 
 export interface EditableProductProfile
   extends Omit<ProductProfileRecord, 'operatingPrinciples'> {
@@ -607,6 +608,11 @@ export function ProductArticleView({
         evidenceItems={evidenceItems}
         onCommitStyleChange={(patch) => onCommitChange({ ...profile, ...patch })}
         onBrandAssetsChanged={onBrandAssetsChanged}
+      />
+
+      <ProductDemoAccountsSection
+        enterpriseId={enterpriseId}
+        canEdit={canEdit}
       />
 
       {/* Product Summary Prose */}

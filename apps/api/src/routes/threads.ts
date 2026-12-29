@@ -1,10 +1,11 @@
 import { DomainError } from '@dofwd-company/contracts';
 import { campaigns, dshChatSessionBindings, type AppDatabase } from '@dofwd-company/db';
 import {
+  advanceCampaignCreationStage,
   adjustLedgerLateReceipt,
   applyBaselineProposalAtomic,
   approveExperienceMemory,
-  backfillManualAction,
+  backfillCampaignPublishUrl,
   bulkDeleteTaskThreads,
   createTaskThread,
   deleteTaskThread,
@@ -72,6 +73,9 @@ const campaignActionSchema = z.object({
     'publish_landing_inline',
     'backfill_publish_url',
     'request_ai_revision',
+    'confirm_copy',
+    'confirm_storyboard',
+    'enable_auto_run',
   ]),
   rationale: z.string().trim().max(1000).optional(),
   overrideGuardrails: z.boolean().optional(),
@@ -430,6 +434,39 @@ export function registerThreadRoutes(
         await publishCampaignAction(deps.db, { enterpriseId, campaignId, userId: member.user.id });
         decisionSummary = `已由 ${member.user.displayName} 上线公开落地页「${camp.title}」`;
         await deps.chatEvents.publish(enterpriseId, 'task.updated', { campaignId, decision: 'published' });
+      } else if (
+        input.action === 'confirm_copy' ||
+        input.action === 'confirm_storyboard' ||
+        input.action === 'enable_auto_run'
+      ) {
+        const editCheck = evaluateCampaignEditAuthority({
+          callerUserId: member.user.id,
+          callerRole: member.role,
+          createdByUserId: camp.createdByUserId,
+          assigneeUserId: camp.assigneeUserId,
+          reviewerUserId: camp.reviewerUserId,
+        });
+        if (!editCheck.ok) {
+          throw new DomainError(editCheck.code, editCheck.message, {
+            operation: 'threads.campaign_action.stage',
+          });
+        }
+        await advanceCampaignCreationStage(deps.db, {
+          enterpriseId,
+          campaignId,
+          userId: member.user.id,
+          step: input.action,
+        });
+        decisionSummary =
+          input.action === 'confirm_copy'
+            ? `已确认「${camp.title}」文案，可以进入图片组企划（确定张数、整组叙事与每张含义/版式）`
+            : input.action === 'confirm_storyboard'
+              ? `已确认「${camp.title}」图片组企划，请按企划逐张出图并视觉自检`
+              : `已为「${camp.title}」开启一条龙直通模式`;
+        await deps.chatEvents.publish(enterpriseId, 'task.updated', {
+          campaignId,
+          reason: input.action,
+        });
       } else if (input.action === 'backfill_publish_url') {
         if (
           !member.permissions.includes('campaign:review') &&
@@ -443,7 +480,7 @@ export function registerThreadRoutes(
         if (input.markWithoutUrl) {
           await deps.db
             .update(campaigns)
-            .set({ status: 'published', publishedAt: new Date(), updatedAt: new Date() })
+            .set({ status: 'published', creationStage: 'published', publishedAt: new Date(), updatedAt: new Date() })
             .where(and(eq(campaigns.id, campaignId), eq(campaigns.enterpriseId, enterpriseId)));
         } else {
           const url = input.publishedUrl?.trim() ?? '';
@@ -453,7 +490,7 @@ export function registerThreadRoutes(
               field: 'publishedUrl',
             });
           }
-          await backfillManualAction(deps.db, {
+          await backfillCampaignPublishUrl(deps.db, {
             enterpriseId,
             campaignId,
             userId: member.user.id,

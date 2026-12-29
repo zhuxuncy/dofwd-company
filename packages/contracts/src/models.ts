@@ -302,16 +302,17 @@ function autoSupportsReasoning(vendor: ModelVendor, modelId: string): boolean {
   }
 }
 
-function supportsVision(vendor: ModelVendor, modelId: string): boolean {
+export function supportsVision(vendor: ModelVendor, modelId: string): boolean {
+  const id = String(modelId ?? '').trim().toLowerCase();
   if (vendor === 'synthetic_mock') return true;
-  if (vendor === 'deepseek') return /^deepseek-flash/.test(modelId);
-  if (vendor === 'minimax') return !/^minimax-m[12]/.test(modelId);
-  if (vendor === 'openai') return !/^(?:o[13]-mini|gpt-3\.5|gpt-4$)/.test(modelId);
-  if (vendor === 'kimi') return !/moonshot-v1(?!.*vision)|k2-thinking|k2-instruct/.test(modelId);
-  if (vendor === 'qwen') return /vl|omni|qwen4|qwen3\.[5-9]/.test(modelId) && !/^qwen3\.7-max/.test(modelId);
+  if (vendor === 'deepseek') return /^deepseek-flash/.test(id);
+  if (vendor === 'minimax') return !/^minimax-m[12]/.test(id);
+  if (vendor === 'openai') return !/^(?:o[13]-mini|gpt-3\.5|gpt-4$)/.test(id);
+  if (vendor === 'kimi') return !/moonshot-v1(?!.*vision)|k2-thinking|k2-instruct/.test(id);
+  if (vendor === 'qwen') return /vl|omni|qwen[4-9]|qwen3\.[5-9]/.test(id) && !/^qwen3\.7-max/.test(id);
   if (vendor === 'anthropic') return true;
   if (vendor === 'gemini') return true;
-  return /vision|vl|4o|gemini|claude|omni/i.test(modelId);
+  return /vision|vl|4o|gemini|claude|omni/i.test(id);
 }
 
 /**

@@ -10,6 +10,7 @@ import {
 } from '@dofwd-company/contracts';
 import {
   campaignAssets,
+  campaigns,
   chatRooms,
   memberWorkspaceFiles,
   type AppDatabase,
@@ -25,6 +26,13 @@ import {
 } from '@dofwd-company/governance';
 import { and, eq } from 'drizzle-orm';
 import type { ModelGatewayClient } from './gateway-client.js';
+import { isChromiumAvailable } from './chromium-runtime.js';
+import {
+  EDITORIAL_ONLY_LAYOUTS,
+  renderEditorialCardPng,
+  shouldUseEditorialRenderer,
+} from './editorial-card-renderer.js';
+import { ensureResvgCompatibleRaster } from './raster-transcode.js';
 import type { StorageService } from './s3.js';
 import { renderVisualCardPng, smartTruncateText } from './visual-card-renderer.js';
 
@@ -572,11 +580,19 @@ export async function renderAndPersistVisualCards(deps: {
   userId: string;
   role: MembershipRole;
   permissions: EnterprisePermission[];
-  input: RenderVisualCardsInput;
+  input: Omit<RenderVisualCardsInput, 'showPageNumber'> & { showPageNumber?: boolean };
   dshChatImageReader?: DshChatImageReader;
+  onSlideRendered?: (slide: {
+    slideIndex: number;
+    filename: string;
+    buffer: Buffer;
+    assetId: string | null;
+    fileId: string;
+  }) => Promise<string | null | undefined> | string | null | undefined;
   slideChatRefs?: Array<{
     backgroundChatFileId?: { roomId?: string | null; dshSessionId?: string | null; fileId: string } | null;
     screenshotChatFileId?: { roomId?: string | null; dshSessionId?: string | null; fileId: string } | null;
+    heroImageChatFileId?: { roomId?: string | null; dshSessionId?: string | null; fileId: string } | null;
   }>;
 }) {
   const imageCache = new Map<string, LoadedRasterImage | null>();
@@ -603,8 +619,10 @@ export async function renderAndPersistVisualCards(deps: {
       label,
       deps.dshChatImageReader,
     );
-    imageCache.set(key, loaded);
-    return loaded;
+    // Transcode WebP once on cache miss because `@resvg/resvg-js` silently blanks WebP `<image>` tags.
+    const compatible = loaded ? await ensureResvgCompatibleRaster(loaded) : null;
+    imageCache.set(key, compatible);
+    return compatible;
   };
 
   // Auto-populate brand identity, safe font, and dual-slot Logos from L1 product profile.
@@ -631,13 +649,53 @@ export async function renderAndPersistVisualCards(deps: {
     width: number;
     height: number;
     url: string;
+    previewFilePath?: string;
   }> = [];
+
+  // Validate replacement target up front before rendering or deleting anything.
+  const replaceAssetId = deps.input.replaceAssetId?.trim() || null;
+  let replaceTarget: {
+    id: string;
+    objectKey: string;
+    isCover: boolean;
+  } | null = null;
+  if (replaceAssetId) {
+    if (!deps.campaignId) {
+      throw new DomainError('VALIDATION_ERROR', '使用 replaceAssetId 单张原位替换时必须指定 campaignId', {
+        operation: 'visual.cards.replace',
+        field: 'replaceAssetId',
+      });
+    }
+    const [oldAsset] = await deps.db
+      .select({
+        id: campaignAssets.id,
+        objectKey: campaignAssets.objectKey,
+        isCover: campaignAssets.isCover,
+      })
+      .from(campaignAssets)
+      .where(
+        and(
+          eq(campaignAssets.id, replaceAssetId),
+          eq(campaignAssets.campaignId, deps.campaignId),
+          eq(campaignAssets.enterpriseId, deps.enterpriseId),
+        ),
+      );
+    if (!oldAsset) {
+      throw new DomainError('NOT_FOUND', '待替换的原图片不存在或不属于当前活动', {
+        operation: 'visual.cards.replace',
+        field: 'replaceAssetId',
+      });
+    }
+    replaceTarget = oldAsset;
+  }
 
   const viewer = { userId: deps.userId, role: deps.role, permissions: deps.permissions };
   const total = deps.input.slides.length;
+  const renderedSlotPairs: Array<{ slotIndex?: number; assetId: string }> = [];
 
   for (let i = 0; i < total; i += 1) {
     const slide = deps.input.slides[i]!;
+    const effectiveShowPageNumber = Boolean(slide.showPageNumber ?? deps.input.showPageNumber ?? false);
     const chatRef = deps.slideChatRefs?.[i];
     const toChatRefArgs = (
       entry?: { roomId?: string | null; dshSessionId?: string | null; fileId: string } | null,
@@ -659,6 +717,7 @@ export async function renderAndPersistVisualCards(deps: {
     };
     const bgChat = toChatRefArgs(chatRef?.backgroundChatFileId);
     const shotChat = toChatRefArgs(chatRef?.screenshotChatFileId);
+    const heroChat = toChatRefArgs(chatRef?.heroImageChatFileId);
     const bg = await loadCached(
       {
         assetId: slide.backgroundAssetId,
@@ -679,21 +738,86 @@ export async function renderAndPersistVisualCards(deps: {
       },
       '截图',
     );
+    const hero = await loadCached(
+      {
+        assetId: slide.heroImageAssetId,
+        workspaceFileId: slide.heroImageWorkspaceFileId,
+        brandAssetId: slide.heroImageBrandAssetId,
+        chatFileId: heroChat.chatFileId,
+        dshChatFile: heroChat.dshChatFile,
+      },
+      '主视觉插画',
+    );
 
-    const { buffer, width, height } = renderVisualCardPng({
-      slide,
-      theme: deps.input.theme,
-      aspectRatio: deps.input.aspectRatio,
-      slideIndex: i,
-      slideTotal: total,
-      brandName: resolvedBrandName,
-      brandAccent: resolvedBrandAccent,
-      brandLogoDataUri: brandLogo?.dataUri,
-      brandLogoDarkDataUri: brandLogoDark?.dataUri,
-      fontStyle: resolvedFontStyle,
-      backgroundDataUri: bg?.dataUri,
-      screenshotDataUri: shot?.dataUri,
-    });
+    const useEditorial =
+      shouldUseEditorialRenderer(slide, hero?.dataUri) && isChromiumAvailable();
+    let renderModelTag = `card-svg:${deps.input.theme}`;
+    let buffer: Buffer;
+    let width: number;
+    let height: number;
+    if (useEditorial) {
+      const rendered = await renderEditorialCardPng({
+        slide,
+        theme: deps.input.theme,
+        aspectRatio: deps.input.aspectRatio,
+        slideIndex: i,
+        slideTotal: total,
+        showPageNumber: effectiveShowPageNumber,
+        pageNumber: slide.pageNumber,
+        pageTotal: slide.pageTotal,
+        brandName: resolvedBrandName,
+        brandAccent: resolvedBrandAccent,
+        brandLogoDataUri: brandLogo?.dataUri,
+        brandLogoDarkDataUri: brandLogoDark?.dataUri,
+        fontStyle: resolvedFontStyle,
+        backgroundDataUri: bg?.dataUri,
+        heroImageDataUri: hero?.dataUri,
+      });
+      buffer = rendered.buffer;
+      width = rendered.width;
+      height = rendered.height;
+      renderModelTag = `card-editorial:${deps.input.theme}`;
+    } else {
+      // Map editorial-only layout names cleanly when Chromium is unavailable.
+      const fallbackSlide: VisualCardSlideInput = EDITORIAL_ONLY_LAYOUTS.has(slide.layout)
+        ? {
+            ...slide,
+            layout:
+              slide.layout === 'editorial_cover' || slide.layout === 'promo_poster'
+                ? 'cover'
+                : 'bullet_list',
+            ...(slide.bullets && slide.bullets.length > 0
+              ? {}
+              : slide.items && slide.items.length > 0
+                ? {
+                    bullets: slide.items.map((it) =>
+                      it.description ? `${it.title}：${it.description}` : it.title,
+                    ),
+                  }
+                : {}),
+          }
+        : slide;
+      const rendered = renderVisualCardPng({
+        slide: fallbackSlide,
+        theme: deps.input.theme,
+        aspectRatio: deps.input.aspectRatio,
+        slideIndex: i,
+        slideTotal: total,
+        showPageNumber: effectiveShowPageNumber,
+        pageNumber: slide.pageNumber,
+        pageTotal: slide.pageTotal,
+        brandName: resolvedBrandName,
+        brandAccent: resolvedBrandAccent,
+        brandLogoDataUri: brandLogo?.dataUri,
+        brandLogoDarkDataUri: brandLogoDark?.dataUri,
+        fontStyle: resolvedFontStyle,
+        backgroundDataUri: bg?.dataUri ?? hero?.dataUri,
+        screenshotDataUri: shot?.dataUri,
+      });
+      buffer = rendered.buffer;
+      width = rendered.width;
+      height = rendered.height;
+    }
     const sha256 = createHash('sha256').update(buffer).digest('hex');
 
     // Archive to role_a04 workspace WITHOUT sourceCampaignId (avoids member_ws_items_campaign_ai_role_uq)
@@ -736,19 +860,47 @@ export async function renderAndPersistVisualCards(deps: {
         enterpriseId: deps.enterpriseId,
         campaignId: deps.campaignId,
         providerId: null,
-        model: `card-svg:${deps.input.theme}`,
-        prompt: `P${i + 1}/${total} · ${slide.title}`.slice(0, 500),
+        model: renderModelTag,
+        prompt: `${slide.storyboardSlotIndex ? `S${slide.storyboardSlotIndex}` : `P${i + 1}/${total}`} · ${slide.title}`.slice(0, 500),
         aspectRatio: deps.input.aspectRatio,
         objectKey: assetKey,
         mimeType: 'image/png',
         sizeBytes: buffer.length,
         sha256,
-        isCover: deps.input.setFirstAsCover && i === 0,
+        isCover: replaceTarget ? replaceTarget.isCover : deps.input.setFirstAsCover && i === 0,
         kind: 'card_slide',
         userId: deps.userId,
       });
       assetId = created.id;
       url = created.url;
+      renderedSlotPairs.push({ slotIndex: slide.storyboardSlotIndex, assetId: created.id });
+
+      // Remove the replaced asset only AFTER the new image is persisted cleanly.
+      if (replaceTarget && i === 0) {
+        await deps.db
+          .delete(campaignAssets)
+          .where(
+            and(
+              eq(campaignAssets.id, replaceTarget.id),
+              eq(campaignAssets.campaignId, deps.campaignId),
+              eq(campaignAssets.enterpriseId, deps.enterpriseId),
+            ),
+          );
+        if (replaceTarget.objectKey && replaceTarget.objectKey !== assetKey) {
+          await deps.storage.deleteObject(replaceTarget.objectKey).catch(() => undefined);
+        }
+      }
+    }
+
+    let previewFilePath: string | null | undefined;
+    if (deps.onSlideRendered) {
+      previewFilePath = await deps.onSlideRendered({
+        slideIndex: i,
+        filename,
+        buffer,
+        assetId,
+        fileId: wsFile.id,
+      });
     }
 
     results.push({
@@ -761,7 +913,62 @@ export async function renderAndPersistVisualCards(deps: {
       width,
       height,
       url,
+      ...(previewFilePath ? { previewFilePath } : {}),
     });
+  }
+
+  // Sync rendered assets back into the campaign's visual storyboard slots when present.
+  if (deps.campaignId && renderedSlotPairs.length > 0) {
+    const [campRow] = await deps.db
+      .select({
+        status: campaigns.status,
+        creationStage: campaigns.creationStage,
+        visualStoryboardJson: campaigns.visualStoryboardJson,
+      })
+      .from(campaigns)
+      .where(and(eq(campaigns.id, deps.campaignId), eq(campaigns.enterpriseId, deps.enterpriseId)));
+    const storyboard = campRow?.visualStoryboardJson;
+    if (storyboard && Array.isArray(storyboard.slots) && storyboard.slots.length > 0) {
+      let changed = false;
+      const updatedSlots = storyboard.slots.map((slot) => ({ ...slot }));
+      renderedSlotPairs.forEach((pair, idx) => {
+        let targetIdx = -1;
+        if (pair.slotIndex !== undefined) {
+          targetIdx = updatedSlots.findIndex((s) => s.slotIndex === pair.slotIndex);
+        } else if (replaceTarget) {
+          targetIdx = updatedSlots.findIndex((s) => s.linkedAssetId === replaceTarget!.id);
+        } else if (renderedSlotPairs.length === updatedSlots.length) {
+          targetIdx = idx;
+        }
+        if (targetIdx >= 0) {
+          updatedSlots[targetIdx] = {
+            ...updatedSlots[targetIdx]!,
+            linkedAssetId: pair.assetId,
+            status: 'rendered',
+          };
+          changed = true;
+        }
+      });
+      if (changed) {
+        const allRendered = updatedSlots.every((s) => Boolean(s.linkedAssetId) || s.status === 'rendered');
+        const nextStage =
+          allRendered &&
+          campRow.status !== 'in_review' &&
+          campRow.status !== 'approved' &&
+          campRow.status !== 'exported' &&
+          campRow.status !== 'published'
+            ? 'visuals_ready'
+            : campRow.creationStage;
+        await deps.db
+          .update(campaigns)
+          .set({
+            visualStoryboardJson: { ...storyboard, slots: updatedSlots },
+            ...(nextStage ? { creationStage: nextStage } : {}),
+            updatedAt: new Date(),
+          })
+          .where(and(eq(campaigns.id, deps.campaignId), eq(campaigns.enterpriseId, deps.enterpriseId)));
+      }
+    }
   }
 
   return results;

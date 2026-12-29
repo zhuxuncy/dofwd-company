@@ -73,7 +73,7 @@ export function isModelEligibleForPurpose(vendor: ModelVendor, modelId: string, 
     (vendor === 'minimax' && !/^minimax-m[12]/.test(id)) ||
     (vendor === 'openai' && !/^(?:o[13]-mini|gpt-3\.5|gpt-4$)/.test(id)) ||
     (vendor === 'kimi' && !/moonshot-v1(?!.*vision)|k2-thinking|k2-instruct/.test(id)) ||
-    (vendor === 'qwen' && /vl|omni|qwen4|qwen3\.[5-9]/.test(id) && !/^qwen3\.7-max/.test(id))
+    (vendor === 'qwen' && /vl|omni|qwen[4-9]|qwen3\.[5-9]/.test(id) && !/^qwen3\.7-max/.test(id))
   );
 }
 

@@ -1,10 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { runRoleAgentTurn } from '@dofwd-company/agent-runtime';
 import {
+  CREATIVE_ARCHETYPE_CATALOG,
   DomainError,
+  getChannelCreationWorkflow,
+  resolveEffectiveCreationStage,
   type AiRoleKey,
   type ChatMentionEntry,
   type ContentFormat,
+  type CreativeArchetype,
   type EnterprisePermission,
   type ImageAspectRatio,
   type LaunchCampaignRelayInput,
@@ -624,12 +628,26 @@ export async function buildReviewRequestPayload(
 
   const deliverables = (camp.deliverablesJson ?? {}) as {
     hashtags?: unknown;
+    tags?: unknown;
     ctaLabel?: string;
     ctaUrl?: string;
   };
-  const hashtags = Array.isArray(deliverables.hashtags)
-    ? deliverables.hashtags.filter((t): t is string => typeof t === 'string')
-    : [];
+  const rawTags = Array.isArray(deliverables.hashtags)
+    ? deliverables.hashtags
+    : Array.isArray(deliverables.tags)
+      ? deliverables.tags
+      : [];
+  const hashtags = rawTags.filter((t): t is string => typeof t === 'string');
+  const workflowMeta = getChannelCreationWorkflow(camp.channel);
+  const creativeArchetype = (camp.creativeArchetype ?? null) as CreativeArchetype | null;
+  const effectiveStage = resolveEffectiveCreationStage({
+    status: camp.status,
+    creationStage: camp.creationStage,
+    copyHeadline: camp.copyHeadline,
+    copyBody: camp.copyBody,
+    visualStoryboardJson: camp.visualStoryboardJson ?? null,
+    assetCount: assetRows.length,
+  });
   const headline = camp.copyHeadline ?? camp.title;
   const body = camp.copyBody ?? camp.brief;
   const { utmCampaign, utmUrl: rawUtmUrl } = buildStandardUtm({
@@ -694,7 +712,13 @@ export async function buildReviewRequestPayload(
     ownerUserId: camp.assigneeUserId ?? camp.createdByUserId,
     destinationUrl: camp.destinationUrl,
     publishedUrl: camp.publishedUrl,
+    externalPostId: camp.externalPostId,
     publishedAt: camp.publishedAt ? camp.publishedAt.toISOString() : null,
+    creativeArchetype,
+    creativeArchetypeMeta: creativeArchetype ? CREATIVE_ARCHETYPE_CATALOG[creativeArchetype] : null,
+    creationStage: effectiveStage,
+    visualStoryboard: camp.visualStoryboardJson ?? null,
+    workflowMeta,
     assets,
     videoAsset,
     subtitleAsset,

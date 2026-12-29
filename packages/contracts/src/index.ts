@@ -1,6 +1,7 @@
 export * from './agent-chat.js';
 export * from './agent-skills.js';
 export * from './company-events.js';
+export * from './creation-workflows.js';
 export * from './creator-channels.js';
 export * from './skill-package.js';
 export * from './domains.js';
@@ -15,6 +16,7 @@ export * from './permissions.js';
 export * from './pet.js';
 export * from './pricing.js';
 export * from './product-analytics.js';
+export * from './product-demo-accounts.js';
 export * from './roles.js';
 export * from './schemas.js';
 export * from './visual-studio.js';

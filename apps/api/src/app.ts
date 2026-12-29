@@ -21,6 +21,7 @@ import { registerAdminModelRoutes, registerModelRoutes } from './routes/models.j
 import { registerOperationsRoutes } from './routes/operations.js';
 import { registerPetRoutes } from './routes/pet.js';
 import { registerProductAnalyticsRoutes } from './routes/product-analytics.js';
+import { registerProductDemoAccountRoutes } from './routes/product-demo-accounts.js';
 import { registerProjectRoutes } from './routes/projects.js';
 import { registerPublicLandingRoutes } from './routes/public-landing.js';
 import { registerSkillRoutes } from './routes/skills.js';
@@ -32,6 +33,7 @@ import { registerWorkspaceRoutes } from './routes/workspaces.js';
 import type { VideoStudioClient } from './video/studio-client.js';
 import type { ChannelOfficialSyncAdapter } from './services/channel-sync.js';
 import { ChatEventBus } from './services/chat-events.js';
+import { closeSharedChromiumBrowser } from './services/chromium-runtime.js';
 import { CompanyEventEmitter } from './services/company-event-emitter.js';
 import { ModelGatewayClient } from './services/gateway-client.js';
 import type { RedisService } from './services/redis.js';
@@ -113,6 +115,7 @@ export async function buildApp(deps: AppDeps) {
     });
   app.addHook('onClose', async () => {
     await chatEvents.close();
+    await closeSharedChromiumBrowser();
     if (ownsDshManager) {
       await dshManager.close();
     }
@@ -199,6 +202,11 @@ export async function buildApp(deps: AppDeps) {
     redis: deps.redis,
     sessionSecret: deps.sessionSecret,
     companyEvents,
+  });
+  registerProductDemoAccountRoutes(app, {
+    db: deps.dbHandle.db,
+    redis: deps.redis,
+    sessionSecret: deps.sessionSecret,
   });
   registerMarketingStudioRoutes(app, {
     db: deps.dbHandle.db,

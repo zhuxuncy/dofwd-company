@@ -127,6 +127,7 @@ export function AgentChatWorkspace({
   subSegment,
   currentSectionTitle,
   toolContent,
+  modelsRevision,
   onRefresh,
 }: {
   user: UserInfo;
@@ -136,6 +137,7 @@ export function AgentChatWorkspace({
   subSegment: string;
   currentSectionTitle: string;
   toolContent?: ReactNode;
+  modelsRevision?: number;
   onRefresh: () => Promise<void>;
 }) {
   const navigate = useNavigate();
@@ -243,6 +245,14 @@ export function AgentChatWorkspace({
     dshStore ? dshStore.subscribe : emptyDshSubscribe,
     dshStore ? dshStore.snapshot : emptyDshSnap,
   );
+
+  // Propagate changes saved in「公司模型 → 默认模型」into the active DSH store & idle threads.
+  const prevModelsRevisionRef = useRef(modelsRevision);
+  useEffect(() => {
+    if (prevModelsRevisionRef.current === modelsRevision) return;
+    prevModelsRevisionRef.current = modelsRevision;
+    dshStore?.invalidateRuntime();
+  }, [modelsRevision, dshStore]);
 
   const leftPane = useResizablePane({
     side: 'left',
@@ -1287,6 +1297,12 @@ export function AgentChatWorkspace({
           onLoadBlob={dshStore ? (path) => dshStore.previewPresentedFile(path) : undefined}
           onOpenFullscreen={(target) => setFullscreenTarget(target)}
           onCampaignAction={handleCampaignAction}
+          onRequestSlotRedo={({ slotIndex, assetId, role }) => {
+            const prompt = assetId
+              ? `请原位重做第 ${slotIndex} 张图（${role}，使用 replaceAssetId="${assetId}"，storyboardSlotIndex=${slotIndex}），保留其他图片不变。`
+              : `请按企划表生成第 ${slotIndex} 张图（${role}，storyboardSlotIndex=${slotIndex}）。`;
+            void handleSendMessage(prompt, []);
+          }}
           onRefreshArtifacts={() => loadArtifacts(activeThreadId)}
           onClose={() => {
             setArtifactOpen(false);

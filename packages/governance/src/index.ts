@@ -42,6 +42,8 @@ export * from './usage.js';
 export * from './pricing-watch-rules.js';
 export * from './pricing-watch-service.js';
 export * from './product-analytics-service.js';
+export * from './product-demo-crypto.js';
+export * from './product-demo-service.js';
 export * from './members-service.js';
 export * from './skill-zip.js';
 export * from './skills-service.js';

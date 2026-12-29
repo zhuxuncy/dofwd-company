@@ -1,8 +1,10 @@
 import { MotionConfig } from 'motion/react';
-import { useCallback, useEffect, useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useMatch, useNavigate } from 'react-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router';
 import {
+  ApiError,
   apiRequest,
+  subscribeAuthExpired,
   type ControlSnapshot,
   type EnterpriseSummary,
   type UserInfo,
@@ -42,6 +44,7 @@ const SECTION_TITLES: Record<string, string> = {
 
 function WorkspaceContainer() {
   const navigate = useNavigate();
+  const location = useLocation();
   const matchCompany = useMatch('/app/c/:enterpriseId/*');
   const matchNew = useMatch('/app/new');
   const routeEnterpriseId = matchCompany?.params.enterpriseId ?? null;
@@ -51,7 +54,19 @@ function WorkspaceContainer() {
   const [enterprises, setEnterprises] = useState<EnterpriseSummary[]>([]);
   const [snapshot, setSnapshot] = useState<ControlSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [modelsRevision, setModelsRevision] = useState(0);
+  const redirectingRef = useRef(false);
+
+  const currentPathRef = useRef('/app');
+  currentPathRef.current = `${location.pathname}${location.search}${location.hash}`;
+
+  const redirectToLogin = useCallback(() => {
+    if (redirectingRef.current) return;
+    redirectingRef.current = true;
+    const next = currentPathRef.current;
+    navigate(`/login?redirect=${encodeURIComponent(next)}`, { replace: true });
+  }, [navigate]);
 
   const loadSnapshot = useCallback(async (enterpriseId: string | null) => {
     if (!enterpriseId) {
@@ -64,6 +79,7 @@ function WorkspaceContainer() {
 
   const refreshAll = useCallback(
     async (preferId?: string) => {
+      setLoadError(null);
       const me = await apiRequest<{ user: UserInfo }>('/api/auth/me');
       setUser(me.user);
       const list = await apiRequest<{ enterprises: EnterpriseSummary[] }>('/api/enterprises');
@@ -80,22 +96,73 @@ function WorkspaceContainer() {
   );
 
   useEffect(() => {
+    return subscribeAuthExpired('user', () => {
+      redirectToLogin();
+    });
+  }, [redirectToLogin]);
+
+  const runInitialLoad = useCallback(() => {
+    setLoading(true);
+    setLoadError(null);
     refreshAll()
-      .catch(() => navigate('/login'))
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 401) {
+          redirectToLogin();
+          return;
+        }
+        setLoadError(err instanceof Error ? err.message : '加载工作台失败，请稍后重试');
+      })
       .finally(() => setLoading(false));
+  }, [refreshAll, redirectToLogin]);
+
+  useEffect(() => {
+    runInitialLoad();
   }, []);
 
   useEffect(() => {
     if (!user) return;
     if (routeEnterpriseId && enterprises.some((e) => e.id === routeEnterpriseId)) {
-      void loadSnapshot(routeEnterpriseId);
+      void loadSnapshot(routeEnterpriseId).catch((err) => {
+        if (err instanceof ApiError && err.status === 401) {
+          redirectToLogin();
+        }
+      });
     } else {
       setSnapshot(null);
     }
-  }, [routeEnterpriseId, enterprises, user, loadSnapshot]);
+  }, [routeEnterpriseId, enterprises, user, loadSnapshot, redirectToLogin]);
 
-  if (loading || !user) {
+  if (loading) {
     return <PageLoadingScreen label="正在加载工作台…" fullscreen />;
+  }
+
+  if (loadError && !user) {
+    return (
+      <div className="auth-page">
+        <div className="auth-card">
+          <h1 style={{ margin: 0, fontSize: 'var(--text-title)', letterSpacing: '-0.02em' }}>
+            暂时无法连接工作台
+          </h1>
+          <div className="alert-box alert-error">{loadError}</div>
+          <button type="button" className="ui-btn ui-btn-primary" onClick={runInitialLoad}>
+            重新连接
+          </button>
+          <div style={{ fontSize: 'var(--text-caption)' }}>
+            <Link
+              to={`/login?redirect=${encodeURIComponent(currentPathRef.current)}`}
+              className="muted"
+              style={{ textDecoration: 'none' }}
+            >
+              返回登录页
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <PageLoadingScreen label="正在跳转到登录页…" fullscreen />;
   }
 
   const activeEnterprise = routeEnterpriseId
@@ -136,6 +203,7 @@ function WorkspaceContainer() {
         subSegment={subSegment}
         currentSectionTitle={SECTION_TITLES[subSegment] ?? '任务工作台'}
         toolContent={toolContent}
+        modelsRevision={modelsRevision}
         onRefresh={() => refreshAll(activeEnterprise.id)}
       />
     );

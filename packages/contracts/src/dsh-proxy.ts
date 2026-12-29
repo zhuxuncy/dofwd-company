@@ -1,4 +1,5 @@
 import type { ModelProviderKind, ModelReasoningMode, ModelVendor } from './domains.js';
+import { supportsVision } from './models.js';
 
 export type DshWireProtocol =
   | 'openai-completions'
@@ -126,7 +127,9 @@ function capacityFor(vendor: ModelVendor, id: string): [number, number] {
       if (/^gpt-5/.test(id)) return [400_000, 128_000];
       return [128_000, /^gpt-4o/.test(id) ? 16_384 : 4096];
     case 'qwen':
-      if (/^qwen3\.[5-9]/.test(id)) return [1_000_000, /3\.[78]-max/.test(id) ? 131_072 : 65_536];
+      if (/^(?:qwen[4-9]|qwen3\.[5-9])/.test(id)) {
+        return [1_000_000, /qwen(?:3\.[78]|[4-9]).*-max/.test(id) ? 131_072 : 65_536];
+      }
       return /^qwen3-max/.test(id) ? [262_144, 65_536] : [131_072, 8192];
     case 'kimi': {
       const legacy = /^moonshot-v1-(8|32|128)k/.exec(id);
@@ -201,12 +204,9 @@ export function getModelReasoningProfile(
           ...Object.fromEntries(levels.map((level) => [level, level])),
         };
   const [contextWindow, maxTokens] = capacityFor(vendor, id);
-  const textOnly =
-    (vendor === 'deepseek' && !/^deepseek-flash/.test(id)) ||
-    (vendor === 'minimax' && /^minimax-m[12]/.test(id)) ||
-    (vendor === 'openai' && /^(?:o[13]-mini|gpt-3\.5|gpt-4$)/.test(id)) ||
-    (vendor === 'kimi' && /moonshot-v1(?!.*vision)|k2-thinking|k2-instruct/.test(id)) ||
-    (vendor === 'qwen' && (!/vl|omni|qwen3\.[5-9]/.test(id) || /^qwen3\.7-max/.test(id)));
+  // Reuse supportsVision from models.ts so DSH modalities never drift from model capabilities;
+  // custom OpenAI-compatible proxies keep permissive image input unless explicitly constrained.
+  const acceptsImage = vendor === 'custom' || supportsVision(vendor, id);
 
   return {
     supported: Boolean(efforts),
@@ -215,7 +215,7 @@ export function getModelReasoningProfile(
     ...(efforts ? { defaultEffort: fixed ? 'high' : 'medium' } : {}),
     contextWindow,
     maxTokens,
-    modalities: textOnly ? ['text'] : ['text', 'image'],
+    modalities: acceptsImage ? ['text', 'image'] : ['text'],
   };
 }
 

@@ -49,6 +49,7 @@ const CHAPTER_DOM_IDS: Record<ChapterKey, string> = {
 const PROFILE_SUB_SECTIONS = [
   { id: 'doc-sec-hero', label: '产品名片' },
   { id: 'doc-sec-brand-visual', label: '品牌视觉包' },
+  { id: 'doc-sec-demo-accounts', label: '产品体验账号' },
   { id: 'doc-sec-summary', label: '产品简介' },
   { id: 'doc-sec-value-props', label: '核心卖点' },
   { id: 'doc-sec-audience', label: '受众与场景' },

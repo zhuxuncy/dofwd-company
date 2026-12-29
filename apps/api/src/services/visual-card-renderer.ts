@@ -1,10 +1,12 @@
 import {
   VISUAL_CARD_DIMENSIONS,
   type ImageAspectRatio,
+  type ScreenshotCropRect,
   type VisualCardSlideInput,
   type VisualCardTheme,
 } from '@dofwd-company/contracts';
 import { Resvg } from '@resvg/resvg-js';
+import { readRasterDimensionsFromDataUri } from './raster-transcode.js';
 
 export type BrandFontStyle = 'modern_sans' | 'editorial_serif' | 'tech_mono';
 
@@ -14,6 +16,9 @@ export interface RenderVisualCardOptions {
   aspectRatio: ImageAspectRatio;
   slideIndex: number;
   slideTotal: number;
+  showPageNumber?: boolean;
+  pageNumber?: number;
+  pageTotal?: number;
   brandName?: string;
   brandAccent?: string;
   brandLogoDataUri?: string;
@@ -21,6 +26,22 @@ export interface RenderVisualCardOptions {
   fontStyle?: BrandFontStyle;
   backgroundDataUri?: string;
   screenshotDataUri?: string;
+}
+
+export interface BrandVisualPalette {
+  theme: VisualCardTheme;
+  mode: 'light' | 'dark';
+  canvasBg: string;
+  panelBg: string;
+  cardSurface: string;
+  border: string;
+  primaryAccent: string;
+  accentText: string;
+  accentSoft: string;
+  textPrimary: string;
+  textBody: string;
+  textMuted: string;
+  promptPaletteLine: string;
 }
 
 interface ThemeTokens {
@@ -32,12 +53,220 @@ interface ThemeTokens {
   ink: string;
   muted: string;
   accent: string;
+  accentText: string;
   accentSoft: string;
   accentInk: string;
   overlayColor: string;
   overlayOpacity: number;
   isDark: boolean;
   cardRadius: number;
+}
+
+function normalizeHex6(raw?: string): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().toLowerCase();
+  return /^#[0-9a-f]{6}$/.test(trimmed) ? trimmed : null;
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.slice(1);
+  return [
+    Number.parseInt(clean.slice(0, 2), 16),
+    Number.parseInt(clean.slice(2, 4), 16),
+    Number.parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  return `#${clamp(r).toString(16).padStart(2, '0')}${clamp(g).toString(16).padStart(2, '0')}${clamp(b).toString(16).padStart(2, '0')}`;
+}
+
+function mixHex(hexA: string, hexB: string, weightB: number): string {
+  const [ar, ag, ab] = hexToRgb(hexA);
+  const [br, bg, bb] = hexToRgb(hexB);
+  const w = Math.max(0, Math.min(1, weightB));
+  return rgbToHex(ar + (br - ar) * w, ag + (bg - ag) * w, ab + (bb - ab) * w);
+}
+
+function darkenHex(hex: string, ratio: number): string {
+  return mixHex(hex, '#000000', ratio);
+}
+
+/**
+ * Single source of truth for brand visual colors shared by card rendering,
+ * prompt injection (`formatProductProfileForPrompt`), and `company_get_brand_assets`.
+ */
+export function resolveBrandVisualPalette(
+  theme: VisualCardTheme = 'glass',
+  brandAccent?: string,
+): BrandVisualPalette {
+  const customAccent = normalizeHex6(brandAccent);
+
+  switch (theme) {
+    case 'editorial': {
+      const primaryAccent = customAccent ?? '#9f1239';
+      const accentSoft = customAccent ? mixHex(primaryAccent, '#f9f5ee', 0.88) : '#f3e7e9';
+      const accentText = customAccent ? darkenHex(primaryAccent, 0.1) : primaryAccent;
+      return {
+        theme: 'editorial',
+        mode: 'light',
+        canvasBg: '#f9f5ee',
+        panelBg: '#f1ebe0',
+        cardSurface: '#fffdf9',
+        border: '#e5ddd0',
+        primaryAccent,
+        accentText,
+        accentSoft,
+        textPrimary: '#1f1b16',
+        textBody: '#3d362d',
+        textMuted: '#6b6256',
+        promptPaletteLine: `杂志编辑浅色：暖纸画布 ${'#F9F5EE'}、卡片 ${'#FFFDF9'}（细边 ${'#E5DDD0'}）、主色 ${primaryAccent.toUpperCase()}（强调字 ${accentText.toUpperCase()}、浅底 ${accentSoft.toUpperCase()}）、主文字 #1F1B16、辅助灰 #6B6256。克制留白，严禁深色黑底或霓虹光污染。`,
+      };
+    }
+    case 'swiss': {
+      const primaryAccent = customAccent ?? '#1d4ed8';
+      const accentSoft = customAccent ? mixHex(primaryAccent, '#ffffff', 0.88) : '#e8eefc';
+      const accentText = customAccent ? darkenHex(primaryAccent, 0.1) : primaryAccent;
+      return {
+        theme: 'swiss',
+        mode: 'light',
+        canvasBg: '#f5f6f8',
+        panelBg: '#e9ecf1',
+        cardSurface: '#ffffff',
+        border: '#cfd6e2',
+        primaryAccent,
+        accentText,
+        accentSoft,
+        textPrimary: '#0f172a',
+        textBody: '#334155',
+        textMuted: '#475569',
+        promptPaletteLine: `瑞士国际栅格浅色：画布 #F5F6F8、纯白卡片 #FFFFFF（细边 #CFD6E2）、主色 ${primaryAccent.toUpperCase()}（强调字 ${accentText.toUpperCase()}、浅底 ${accentSoft.toUpperCase()}）、主文字 #0F172A、辅助灰 #475569。秩序清爽，严禁霓虹光污染。`,
+      };
+    }
+    case 'dark_tech': {
+      const primaryAccent = customAccent ?? '#6366f1';
+      const accentSoft = '#1e2b4d';
+      const accentText = customAccent ? mixHex(primaryAccent, '#ffffff', 0.25) : '#818cf8';
+      return {
+        theme: 'dark_tech',
+        mode: 'dark',
+        canvasBg: '#0b1120',
+        panelBg: '#131d33',
+        cardSurface: '#162138',
+        border: '#263554',
+        primaryAccent,
+        accentText,
+        accentSoft,
+        textPrimary: '#f8fafc',
+        textBody: '#cbd5e1',
+        textMuted: '#94a3b8',
+        promptPaletteLine: `极客深空主题：背景 #0B1120 到 #131D33、卡片 #162138（描边 #263554）、主色 ${primaryAccent.toUpperCase()}、浅底强调 #1E2B4D、主文字 #F8FAFC、辅助灰 #94A3B8。`,
+      };
+    }
+    case 'glass':
+    default: {
+      const primaryAccent = customAccent ?? '#2b6bff';
+      const isAirumoBlue = primaryAccent === '#2b6bff';
+      // Preserve exact AIRumo Clean Light tokens for `#2b6bff`, and harmonize for other tenant accents.
+      const accentText = isAirumoBlue ? '#2960df' : darkenHex(primaryAccent, 0.12);
+      const accentSoft = isAirumoBlue ? '#eef3ff' : mixHex(primaryAccent, '#ffffff', 0.89);
+      return {
+        theme: 'glass',
+        mode: 'light',
+        canvasBg: '#e9eef5',
+        panelBg: '#f7f9fc',
+        cardSurface: '#f7f7f8',
+        border: '#e9e9ea',
+        primaryAccent,
+        accentText,
+        accentSoft,
+        textPrimary: '#1f2329',
+        textBody: '#35383e',
+        textMuted: '#67696d',
+        promptPaletteLine: `Clean Light 清爽浅色冷调：外层画布 #E9EEF5、主工作区 #F7F9FC（大圆角）、扁平细边卡片 #F7F7F8（描边 #E9E9EA）、主色 ${primaryAccent.toUpperCase()}（强调文字 ${accentText.toUpperCase()}、柔和浅底 ${accentSoft.toUpperCase()}）、主文字 #1F2329、正文 #35383E、辅助灰 #67696D。克制留白、严禁深色黑底或霓虹光污染。`,
+      };
+    }
+  }
+}
+
+function resolveThemeTokens(theme: VisualCardTheme, brandAccent?: string): ThemeTokens {
+  const palette = resolveBrandVisualPalette(theme, brandAccent);
+  switch (theme) {
+    case 'editorial':
+      return {
+        bg: palette.canvasBg,
+        bgAlt: palette.panelBg,
+        surface: palette.cardSurface,
+        surfaceOpacity: 0.94,
+        border: palette.border,
+        ink: palette.textPrimary,
+        muted: palette.textMuted,
+        accent: palette.primaryAccent,
+        accentText: palette.accentText,
+        accentSoft: palette.accentSoft,
+        accentInk: '#ffffff',
+        overlayColor: palette.canvasBg,
+        overlayOpacity: 0.84,
+        isDark: false,
+        cardRadius: 18,
+      };
+    case 'swiss':
+      return {
+        bg: palette.canvasBg,
+        bgAlt: palette.panelBg,
+        surface: palette.cardSurface,
+        surfaceOpacity: 0.98,
+        border: palette.border,
+        ink: palette.textPrimary,
+        muted: palette.textMuted,
+        accent: palette.primaryAccent,
+        accentText: palette.accentText,
+        accentSoft: palette.accentSoft,
+        accentInk: '#ffffff',
+        overlayColor: palette.canvasBg,
+        overlayOpacity: 0.86,
+        isDark: false,
+        cardRadius: 6,
+      };
+    case 'dark_tech':
+      return {
+        bg: palette.canvasBg,
+        bgAlt: palette.panelBg,
+        surface: palette.cardSurface,
+        surfaceOpacity: 0.88,
+        border: palette.border,
+        ink: palette.textPrimary,
+        muted: palette.textMuted,
+        accent: palette.primaryAccent,
+        accentText: palette.accentText,
+        accentSoft: palette.accentSoft,
+        accentInk: '#ffffff',
+        overlayColor: palette.canvasBg,
+        overlayOpacity: 0.72,
+        isDark: true,
+        cardRadius: 22,
+      };
+    case 'glass':
+    default:
+      return {
+        bg: palette.canvasBg,
+        bgAlt: palette.panelBg,
+        surface: palette.cardSurface,
+        surfaceOpacity: 0.98,
+        border: palette.border,
+        ink: palette.textPrimary,
+        muted: palette.textMuted,
+        accent: palette.primaryAccent,
+        accentText: palette.accentText,
+        accentSoft: palette.accentSoft,
+        accentInk: '#ffffff',
+        overlayColor: palette.panelBg,
+        overlayOpacity: 0.86,
+        isDark: false,
+        cardRadius: 18,
+      };
+  }
 }
 
 const FONT_STACKS: Record<BrandFontStyle, string> = {
@@ -56,7 +285,8 @@ function resolveFontStack(fontStyle?: BrandFontStyle): string {
 function sanitizeImageDataUri(raw?: string): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
-  if (!/^data:image\/(png|jpeg|jpg|webp);base64,[a-zA-Z0-9+/=]+$/.test(trimmed)) {
+  // `@resvg/resvg-js` only renders PNG/JPEG reliably; WebP inputs must be transcoded via `ensureResvgCompatibleRaster` first.
+  if (!/^data:image\/(png|jpeg|jpg);base64,[a-zA-Z0-9+/=]+$/.test(trimmed)) {
     return null;
   }
   return trimmed;
@@ -121,88 +351,6 @@ function renderBrandLogoImage(
     `<image href="${escapeXml(logo.dataUri)}" x="${imgX}" y="${imgY}" width="${imgSize}" height="${imgSize}" preserveAspectRatio="xMidYMid meet" clip-path="url(#${clipId})" />`,
   );
   return parts.join('\n');
-}
-
-function resolveThemeTokens(theme: VisualCardTheme, brandAccent?: string): ThemeTokens {
-  switch (theme) {
-    case 'editorial': {
-      const accent = brandAccent || '#9f1239';
-      return {
-        bg: '#f9f5ee',
-        bgAlt: '#f1ebe0',
-        surface: '#fffdf9',
-        surfaceOpacity: 0.94,
-        border: '#e5ddd0',
-        ink: '#1f1b16',
-        muted: '#6b6256',
-        accent,
-        accentSoft: '#f3e7e9',
-        accentInk: '#ffffff',
-        overlayColor: '#f9f5ee',
-        overlayOpacity: 0.84,
-        isDark: false,
-        cardRadius: 18,
-      };
-    }
-    case 'swiss': {
-      const accent = brandAccent || '#1d4ed8';
-      return {
-        bg: '#f5f6f8',
-        bgAlt: '#e9ecf1',
-        surface: '#ffffff',
-        surfaceOpacity: 0.98,
-        border: '#cfd6e2',
-        ink: '#0f172a',
-        muted: '#475569',
-        accent,
-        accentSoft: '#e8eefc',
-        accentInk: '#ffffff',
-        overlayColor: '#f5f6f8',
-        overlayOpacity: 0.86,
-        isDark: false,
-        cardRadius: 6,
-      };
-    }
-    case 'dark_tech': {
-      const accent = brandAccent || '#6366f1';
-      return {
-        bg: '#0b1120',
-        bgAlt: '#131d33',
-        surface: '#162138',
-        surfaceOpacity: 0.88,
-        border: '#263554',
-        ink: '#f8fafc',
-        muted: '#94a3b8',
-        accent,
-        accentSoft: '#1e2b4d',
-        accentInk: '#ffffff',
-        overlayColor: '#0b1120',
-        overlayOpacity: 0.72,
-        isDark: true,
-        cardRadius: 22,
-      };
-    }
-    case 'glass':
-    default: {
-      const accent = brandAccent || '#4f46e5';
-      return {
-        bg: '#eef2ff',
-        bgAlt: '#f8fafc',
-        surface: '#ffffff',
-        surfaceOpacity: 0.88,
-        border: '#d9e1f2',
-        ink: '#0f172a',
-        muted: '#526075',
-        accent,
-        accentSoft: '#e7eafc',
-        accentInk: '#ffffff',
-        overlayColor: '#f8fafc',
-        overlayOpacity: 0.8,
-        isDark: false,
-        cardRadius: 26,
-      };
-    }
-  }
 }
 
 const KEYCAP_DIGIT_RE = /([0-9#*])\uFE0F?\u20E3/gu;
@@ -409,9 +557,12 @@ function renderDecorBackground(
       `<rect x="0" y="0" width="${width}" height="${height}" fill="${tokens.overlayColor}" fill-opacity="${tokens.overlayOpacity}" />`,
     );
   } else if (theme === 'glass') {
+    // Clean Light hierarchy: `#e9eef5` outer canvas framing a rounded `#f7f9fc` workspace panel.
+    const inset = 22;
     parts.push(
-      `<circle cx="${Math.round(width * 0.85)}" cy="${Math.round(height * 0.14)}" r="${Math.round(Math.min(width, height) * 0.34)}" fill="${tokens.accent}" fill-opacity="0.12" />`,
-      `<circle cx="${Math.round(width * 0.12)}" cy="${Math.round(height * 0.88)}" r="${Math.round(Math.min(width, height) * 0.3)}" fill="#06b6d4" fill-opacity="0.10" />`,
+      `<rect x="0" y="0" width="${width}" height="${height}" fill="${tokens.bg}" />`,
+      `<rect x="${inset}" y="${inset}" width="${width - inset * 2}" height="${height - inset * 2}" rx="24" fill="${tokens.bgAlt}" stroke="${tokens.border}" stroke-width="1.5" />`,
+      `<circle cx="${Math.round(width * 0.86)}" cy="${Math.round(height * 0.12)}" r="${Math.round(Math.min(width, height) * 0.28)}" fill="${tokens.accent}" fill-opacity="0.05" />`,
     );
   } else if (theme === 'dark_tech') {
     parts.push(
@@ -449,13 +600,20 @@ function renderHeaderAndFooter(opts: {
   footer?: string;
   slideIndex: number;
   slideTotal: number;
+  showPageNumber?: boolean;
+  pageNumber?: number;
+  pageTotal?: number;
   isCover: boolean;
   fontFamily: string;
   brandLogo: ResolvedBrandLogo | null;
   tokens: ThemeTokens;
 }): string {
   const { width, height, padX, padY, tokens, fontFamily, brandLogo } = opts;
-  const pageTag = `${String(opts.slideIndex + 1).padStart(2, '0')} / ${String(opts.slideTotal).padStart(2, '0')}`;
+  const resolvedPageNumber = opts.pageNumber ?? opts.slideIndex + 1;
+  const resolvedPageTotal = Math.max(resolvedPageNumber, opts.pageTotal ?? Math.max(1, opts.slideTotal));
+  const pageTag = opts.showPageNumber
+    ? `${String(resolvedPageNumber).padStart(2, '0')} / ${String(resolvedPageTotal).padStart(2, '0')}`
+    : '';
   const parts: string[] = [];
 
   let headerLeftX = padX;
@@ -479,12 +637,14 @@ function renderHeaderAndFooter(opts: {
     const maxPillW = Math.max(80, width - headerLeftX - padX - 120);
     parts.push(
       `<rect x="${headerLeftX}" y="${padY}" width="${Math.min(estW, maxPillW)}" height="42" rx="21" fill="${tokens.accentSoft}" />`,
-      `<text x="${headerLeftX + 20}" y="${padY + 28}" font-family="${fontFamily}" font-size="21" font-weight="600" fill="${tokens.accent}">${escapeXml(label)}</text>`,
+      `<text x="${headerLeftX + 20}" y="${padY + 28}" font-family="${fontFamily}" font-size="21" font-weight="600" fill="${tokens.accentText}">${escapeXml(label)}</text>`,
     );
   }
-  parts.push(
-    `<text x="${width - padX}" y="${padY + 29}" font-family="${fontFamily}" font-size="22" font-weight="600" fill="${tokens.muted}" text-anchor="end">${escapeXml(pageTag)}</text>`,
-  );
+  if (pageTag) {
+    parts.push(
+      `<text x="${width - padX}" y="${padY + 29}" font-family="${fontFamily}" font-size="22" font-weight="600" fill="${tokens.muted}" text-anchor="end">${escapeXml(pageTag)}</text>`,
+    );
+  }
 
   const footY = height - padY + 8;
   const leftFoot = opts.brandName?.trim() || 'dofwd';
@@ -518,6 +678,20 @@ function renderHeaderAndFooter(opts: {
     );
   }
   return parts.join('\n');
+}
+
+function normalizeCropRect(crop?: ScreenshotCropRect | null): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} {
+  if (!crop) return { x: 0, y: 0, width: 1, height: 1 };
+  const x = Math.min(0.85, Math.max(0, crop.x));
+  const y = Math.min(0.85, Math.max(0, crop.y));
+  const width = Math.min(1 - x, Math.max(0.15, crop.width));
+  const height = Math.min(1 - y, Math.max(0.15, crop.height));
+  return { x, y, width, height };
 }
 
 function renderCardBody(opts: {
@@ -600,7 +774,7 @@ function renderCardBody(opts: {
         fontWeight: 700,
       }),
       slide.quoteAuthor?.trim()
-        ? `<text x="${width - padX - 48}" y="${boxY + boxH - 42}" font-family="${fontFamily}" font-size="25" font-weight="600" fill="${tokens.accent}" text-anchor="end">— ${escapeXml(slide.quoteAuthor.trim())}</text>`
+        ? `<text x="${width - padX - 48}" y="${boxY + boxH - 42}" font-family="${fontFamily}" font-size="25" font-weight="600" fill="${tokens.accentText}" text-anchor="end">— ${escapeXml(slide.quoteAuthor.trim())}</text>`
         : '',
     ].join('\n');
   }
@@ -663,7 +837,15 @@ function renderCardBody(opts: {
   const titleSize = compact ? 44 : 52;
   const titleLH = Math.round(titleSize * 1.28);
   const titleLines = wrapCjkLines(slide.title, Math.max(10, Math.floor(innerW / (titleSize * 1.03))), 2);
-  const bodyTop = contentTop + titleLines.length * titleLH + (slide.subtitle ? 64 : 38);
+  const maxSubLines = slide.layout === 'screenshot_showcase' ? 2 : 1;
+  const subLines = slide.subtitle
+    ? wrapCjkLines(slide.subtitle, Math.floor(innerW / 27), maxSubLines)
+    : [];
+  const subLineHeight = 36;
+  const bodyTop =
+    contentTop +
+    titleLines.length * titleLH +
+    (subLines.length > 0 ? 28 + subLines.length * subLineHeight : 38);
   const headerParts = [
     renderTextBlock(titleLines, {
       x: padX,
@@ -674,12 +856,12 @@ function renderCardBody(opts: {
       fontFamily,
       fontWeight: 800,
     }),
-    slide.subtitle
-      ? renderTextBlock(wrapCjkLines(slide.subtitle, Math.floor(innerW / 27), 1), {
+    subLines.length > 0
+      ? renderTextBlock(subLines, {
           x: padX,
           y: contentTop + titleLines.length * titleLH + 38,
           fontSize: 26,
-          lineHeight: 36,
+          lineHeight: subLineHeight,
           fill: tokens.muted,
           fontFamily,
         })
@@ -729,23 +911,153 @@ function renderCardBody(opts: {
   }
 
   if (slide.layout === 'screenshot_showcase') {
-    const frameH = Math.max(260, contentBottom - bodyTop - 24);
-    const frameTop = bodyTop + 8;
-    const chromeH = 44;
+    const availableH = Math.max(260, contentBottom - bodyTop - 16);
+    const innerPad = 10;
+    const chromeH = 38;
+    const maxFrameW = innerW;
+    const bulletsGapTop = 20;
+    const calloutGap = 12;
+    const calloutFontSize = compact ? 22 : 25;
+    const calloutLH = Math.round(calloutFontSize * 1.38);
+    const minFrameReserve = Math.max(240, Math.round(availableH * 0.52));
+
+    const calloutRows: Array<{ index: number; lines: string[]; rowH: number }> = [];
+    let calloutBlockH = 0;
+    const rawCallouts = (slide.bullets ?? []).slice(0, 3);
+    const calloutMaxUnits = Math.max(10, Math.floor((innerW - 116) / (calloutFontSize * 1.04)));
+    for (let idx = 0; idx < rawCallouts.length; idx += 1) {
+      const cleanItem = sanitizeSvgText(rawCallouts[idx]!);
+      if (!cleanItem) continue;
+      const lines = wrapCjkLines(cleanItem, calloutMaxUnits, 2);
+      const rowH = lines.length === 1 ? (compact ? 64 : 72) : compact ? 84 : 96;
+      const nextH = calloutBlockH + (calloutRows.length > 0 ? calloutGap : 0) + rowH;
+      if (availableH - nextH - bulletsGapTop < minFrameReserve) break;
+      calloutRows.push({ index: idx, lines, rowH });
+      calloutBlockH = nextH;
+    }
+
+    const maxFrameH = Math.max(240, availableH - (calloutBlockH > 0 ? calloutBlockH + bulletsGapTop : 0));
+    const maxShotW = maxFrameW - innerPad * 2;
+    const maxShotH = Math.max(160, maxFrameH - chromeH - innerPad * 2);
+
+    const safeShotUri = sanitizeImageDataUri(opts.screenshotDataUri);
+    const imgDims = safeShotUri ? readRasterDimensionsFromDataUri(safeShotUri) : null;
+    const crop = normalizeCropRect(slide.screenshotCrop);
+    const fitMode = slide.screenshotFit ?? 'adaptive';
+
+    let frameW = maxFrameW;
+    let frameH = maxFrameH;
+    let shotW = maxShotW;
+    let shotH = maxShotH;
+    let cropPxW = 0;
+    let cropPxH = 0;
+
+    if (imgDims) {
+      cropPxW = imgDims.width * crop.width;
+      cropPxH = imgDims.height * crop.height;
+      const cropAspect = cropPxW / cropPxH;
+      if (fitMode === 'contain') {
+        frameW = maxFrameW;
+        frameH = maxFrameH;
+        shotW = maxShotW;
+        shotH = maxShotH;
+      } else if (fitMode === 'cover') {
+        frameW = maxFrameW;
+        shotW = maxShotW;
+        shotH = Math.min(
+          maxShotH,
+          Math.max(220, Math.round(maxShotW / Math.max(0.75, Math.min(cropAspect, 2.2)))),
+        );
+        frameH = shotH + chromeH + innerPad * 2;
+      } else {
+        // Adaptive default hugs wide desktop screenshots tightly to eliminate top/bottom white bands.
+        const fitByWidthH = Math.round(maxShotW / cropAspect);
+        if (fitByWidthH <= maxShotH) {
+          shotW = maxShotW;
+          shotH = Math.max(180, fitByWidthH);
+          frameW = maxFrameW;
+          frameH = shotH + chromeH + innerPad * 2;
+        } else {
+          shotH = maxShotH;
+          shotW = Math.max(
+            Math.round(maxShotW * 0.45),
+            Math.min(maxShotW, Math.round(maxShotH * cropAspect)),
+          );
+          frameW = shotW + innerPad * 2;
+          frameH = maxFrameH;
+        }
+      }
+    }
+
+    const frameX = Math.round((width - frameW) / 2);
+    const totalBlockH = frameH + (calloutBlockH > 0 ? bulletsGapTop + calloutBlockH : 0);
+    const extraY = Math.max(0, availableH - totalBlockH);
+    const frameTop = bodyTop + 8 + Math.round(extraY * (calloutBlockH > 0 ? 0.35 : 0.38));
+
+    const shotX = frameX + innerPad;
+    const shotY = frameTop + chromeH + innerPad;
+    const shotBg = tokens.isDark ? tokens.bgAlt : '#ffffff';
+    const shotRadius = Math.max(8, tokens.cardRadius - 8);
     const clipId = `dc-shot-${Math.round(Math.random() * 1e9)}`;
-    const shotBlock = opts.screenshotDataUri
-      ? `<defs><clipPath id="${clipId}"><rect x="${padX + 10}" y="${frameTop + chromeH}" width="${innerW - 20}" height="${frameH - chromeH - 10}" rx="${Math.max(8, tokens.cardRadius - 8)}" /></clipPath></defs>` +
-        `<image href="${opts.screenshotDataUri}" x="${padX + 10}" y="${frameTop + chromeH}" width="${innerW - 20}" height="${frameH - chromeH - 10}" preserveAspectRatio="xMidYMid meet" clip-path="url(#${clipId})" />`
-      : `<text x="${width / 2}" y="${frameTop + frameH / 2 + 12}" font-family="${fontFamily}" font-size="28" fill="${tokens.muted}" text-anchor="middle">可在右侧选择真实产品截图嵌入展示</text>`;
+
+    let shotBlock: string;
+    if (!safeShotUri) {
+      shotBlock = `<text x="${frameX + frameW / 2}" y="${frameTop + frameH / 2 + 12}" font-family="${fontFamily}" font-size="28" fill="${tokens.muted}" text-anchor="middle">可在右侧选择真实产品截图嵌入展示</text>`;
+    } else if (imgDims && fitMode !== 'contain') {
+      // Scale & shift the full raster inside `<clipPath>` so focal crop zooms losslessly without redrawing UI text.
+      const scale = Math.max(shotW / cropPxW, shotH / cropPxH);
+      const renderW = imgDims.width * scale;
+      const renderH = imgDims.height * scale;
+      const renderX = shotX + shotW / 2 - (crop.x + crop.width / 2) * renderW;
+      const renderY = shotY + shotH / 2 - (crop.y + crop.height / 2) * renderH;
+      shotBlock =
+        `<defs><clipPath id="${clipId}"><rect x="${shotX}" y="${shotY}" width="${shotW}" height="${shotH}" rx="${shotRadius}" /></clipPath></defs>` +
+        `<rect x="${shotX}" y="${shotY}" width="${shotW}" height="${shotH}" rx="${shotRadius}" fill="${shotBg}" />` +
+        `<image href="${safeShotUri}" x="${renderX.toFixed(2)}" y="${renderY.toFixed(2)}" width="${renderW.toFixed(2)}" height="${renderH.toFixed(2)}" preserveAspectRatio="none" clip-path="url(#${clipId})" />`;
+    } else {
+      shotBlock =
+        `<defs><clipPath id="${clipId}"><rect x="${shotX}" y="${shotY}" width="${shotW}" height="${shotH}" rx="${shotRadius}" /></clipPath></defs>` +
+        `<rect x="${shotX}" y="${shotY}" width="${shotW}" height="${shotH}" rx="${shotRadius}" fill="${shotBg}" />` +
+        `<image href="${safeShotUri}" x="${shotX}" y="${shotY}" width="${shotW}" height="${shotH}" preserveAspectRatio="xMidYMid meet" clip-path="url(#${clipId})" />`;
+    }
+
+    const calloutParts: string[] = [];
+    if (calloutRows.length > 0) {
+      let cursorY = frameTop + frameH + bulletsGapTop;
+      for (const row of calloutRows) {
+        const num = String(row.index + 1).padStart(2, '0');
+        const textStartY = Math.round(
+          cursorY + (row.rowH - (row.lines.length - 1) * calloutLH) / 2 + calloutFontSize * 0.34,
+        );
+        calloutParts.push(
+          `<g data-role="screenshot-callout">` +
+            `<rect x="${padX}" y="${cursorY}" width="${innerW}" height="${row.rowH}" rx="${Math.min(16, tokens.cardRadius)}" fill="${tokens.surface}" fill-opacity="${tokens.surfaceOpacity}" stroke="${tokens.border}" stroke-width="2" />` +
+            `<rect x="${padX + 20}" y="${Math.round(cursorY + (row.rowH - 42) / 2)}" width="42" height="42" rx="12" fill="${tokens.accentSoft}" />` +
+            `<text x="${padX + 41}" y="${Math.round(cursorY + row.rowH / 2 + 8)}" font-family="${fontFamily}" font-size="20" font-weight="800" fill="${tokens.accentText}" text-anchor="middle">${num}</text>` +
+            renderTextBlock(row.lines, {
+              x: padX + 80,
+              y: textStartY,
+              fontSize: calloutFontSize,
+              lineHeight: calloutLH,
+              fill: tokens.ink,
+              fontFamily,
+              fontWeight: 600,
+            }) +
+            `</g>`,
+        );
+        cursorY += row.rowH + calloutGap;
+      }
+    }
 
     return [
       ...headerParts,
-      `<rect x="${padX}" y="${frameTop}" width="${innerW}" height="${frameH}" rx="${tokens.cardRadius}" fill="${tokens.surface}" fill-opacity="${tokens.surfaceOpacity}" stroke="${tokens.border}" stroke-width="2.5" />`,
-      `<circle cx="${padX + 28}" cy="${frameTop + 22}" r="7" fill="#ef4444" fill-opacity="0.75" />`,
-      `<circle cx="${padX + 52}" cy="${frameTop + 22}" r="7" fill="#f59e0b" fill-opacity="0.75" />`,
-      `<circle cx="${padX + 76}" cy="${frameTop + 22}" r="7" fill="#10b981" fill-opacity="0.75" />`,
-      `<line x1="${padX}" y1="${frameTop + chromeH}" x2="${width - padX}" y2="${frameTop + chromeH}" stroke="${tokens.border}" stroke-width="1.5" />`,
+      `<rect data-role="screenshot-frame" x="${frameX}" y="${frameTop}" width="${frameW}" height="${frameH}" rx="${tokens.cardRadius}" fill="${tokens.surface}" fill-opacity="${tokens.surfaceOpacity}" stroke="${tokens.border}" stroke-width="2.5" />`,
+      `<circle cx="${frameX + 24}" cy="${frameTop + 19}" r="6" fill="#ef4444" fill-opacity="0.75" />`,
+      `<circle cx="${frameX + 44}" cy="${frameTop + 19}" r="6" fill="#f59e0b" fill-opacity="0.75" />`,
+      `<circle cx="${frameX + 64}" cy="${frameTop + 19}" r="6" fill="#10b981" fill-opacity="0.75" />`,
+      `<line x1="${frameX}" y1="${frameTop + chromeH}" x2="${frameX + frameW}" y2="${frameTop + chromeH}" stroke="${tokens.border}" stroke-width="1.5" />`,
       shotBlock,
+      ...calloutParts,
     ].join('\n');
   }
 
@@ -775,7 +1087,7 @@ function renderCardBody(opts: {
     return [
       `<rect x="${padX}" y="${y}" width="${innerW}" height="${rowH}" rx="${tokens.cardRadius}" fill="${tokens.surface}" fill-opacity="${tokens.surfaceOpacity}" stroke="${tokens.border}" stroke-width="2" />`,
       `<rect x="${padX + 24}" y="${Math.round(y + (rowH - 54) / 2)}" width="54" height="54" rx="${Math.min(14, tokens.cardRadius)}" fill="${tokens.accentSoft}" />`,
-      `<text x="${padX + 51}" y="${Math.round(y + rowH / 2 + 9)}" font-family="${fontFamily}" font-size="24" font-weight="800" fill="${tokens.accent}" text-anchor="middle">${num}</text>`,
+      `<text x="${padX + 51}" y="${Math.round(y + rowH / 2 + 9)}" font-family="${fontFamily}" font-size="24" font-weight="800" fill="${tokens.accentText}" text-anchor="middle">${num}</text>`,
       renderTextBlock(lines, {
         x: padX + 98,
         y: textStartY,
@@ -833,6 +1145,9 @@ export function buildVisualCardSvg(opts: RenderVisualCardOptions): { svg: string
       footer: cleanSlide.footer,
       slideIndex: opts.slideIndex,
       slideTotal: opts.slideTotal,
+      showPageNumber: opts.showPageNumber,
+      pageNumber: opts.pageNumber,
+      pageTotal: opts.pageTotal,
       isCover: cleanSlide.layout === 'cover',
       fontFamily,
       brandLogo,

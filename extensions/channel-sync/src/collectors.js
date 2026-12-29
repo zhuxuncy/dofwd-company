@@ -83,6 +83,34 @@ export function normalizeXhsFanHistory(apiJson, todayDate = formatIsoDay()) {
   return snapshots.sort((a, b) => a.snapshotDate.localeCompare(b.snapshotDate));
 }
 
+export function extractXhsReportedNoteCount(pageText) {
+  const text = String(pageText ?? '');
+  const match = text.match(/(?:全部|已发布)\s*(\d+)/);
+  if (!match) return null;
+  const n = Number(match[1]);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+export function formatSyncSummary({
+  snapshots = [],
+  snapshotsUpserted,
+  contents = [],
+  contentsUpserted,
+  deduplicated = false,
+}) {
+  const snapCount = snapshotsUpserted ?? snapshots.length;
+  const contentCount = contentsUpserted ?? contents.length;
+  const dedupSuffix = deduplicated ? '（已去重）' : '';
+  if (Array.isArray(snapshots) && snapshots.length > 0) {
+    const latest = snapshots[snapshots.length - 1];
+    const followers = latest?.followers;
+    if (typeof followers === 'number' && Number.isFinite(followers)) {
+      return `粉丝 ${followers}（${snapCount} 天快照）· 作品 ${contentCount} 条${dedupSuffix}`;
+    }
+  }
+  return `快照 ${snapCount} 天 · 作品 ${contentCount} 条${dedupSuffix}`;
+}
+
 /**
  * Parses Xiaohongshu creator note cards read purely from rendered DOM.
  */
@@ -107,9 +135,13 @@ export function normalizeXhsNotes(rawCards) {
     if (!title || stats.length < 5 || views == null) {
       throw new Error(`小红书作品指标读取不完整：${id}`);
     }
+    const normalizedTime = String(card.time ?? '')
+      .replace(/[–—]/g, '-')
+      .replace(/\s+/g, ' ')
+      .trim();
     const publishedAt =
-      card.time && /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}$/.test(card.time)
-        ? new Date(card.time.replace(' ', 'T') + ':00+08:00').toISOString()
+      normalizedTime && /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}$/.test(normalizedTime)
+        ? new Date(normalizedTime.replace(' ', 'T') + ':00+08:00').toISOString()
         : null;
 
     out.push({

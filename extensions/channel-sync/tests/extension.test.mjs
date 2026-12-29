@@ -5,6 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  extractXhsReportedNoteCount,
+  formatSyncSummary,
   normalizeBilibiliArchives,
   normalizeBilibiliFans,
   normalizeDouyinVideos,
@@ -140,6 +142,32 @@ test('5-platform metric parsers and fail-fast guards work accurately', () => {
   assert.equal(xhsNotes.length, 1);
   assert.equal(xhsNotes[0].views, 12000);
   assert.throws(() => normalizeXhsNotes([{ id: '', title: 'bad', stats: [] }]));
+
+  // En-dash dates & friend-only visibility notes
+  assert.equal(extractXhsReportedNoteCount('全部 1 已发布 审核中 未通过'), 1);
+  assert.equal(extractXhsReportedNoteCount('全部 0 暂无笔记'), 0);
+  const xhsEnDash = normalizeXhsNotes([
+    {
+      id: '6b3334fd000000001b029e78',
+      title: '没有自己的Agent? 4步挑个能用的',
+      unpublished: false,
+      time: '2026–12–29 12:20',
+      stats: ['4', '0', '0', '0', '0'],
+    },
+  ]);
+  assert.equal(xhsEnDash.length, 1);
+  assert.equal(xhsEnDash[0].views, 4);
+  assert.equal(xhsEnDash[0].publishedAt, '2026-12-29T04:20:00.000Z');
+  assert.equal(
+    formatSyncSummary({
+      snapshots: [{ snapshotDate: '2026-12-29', followers: 0 }],
+      snapshotsUpserted: 31,
+      contents: xhsEnDash,
+      contentsUpserted: 1,
+      deduplicated: false,
+    }),
+    '粉丝 0（31 天快照）· 作品 1 条',
+  );
 
   const dy = normalizeDouyinVideos([
     {

@@ -1,5 +1,7 @@
 import {
+  extractXhsReportedNoteCount,
   formatIsoDay,
+  formatSyncSummary,
   normalizeBilibiliArchives,
   normalizeBilibiliFans,
   normalizeDouyinVideos,
@@ -77,6 +79,18 @@ async function execInTab(tabId, func, args = [], world = 'ISOLATED') {
   return results?.[0]?.result;
 }
 
+async function withXhsNoteManagerTab(fn) {
+  const existing = await chrome.tabs
+    .query({ url: 'https://creator.xiaohongshu.com/new/note-manager*' })
+    .catch(() => []);
+  const reusable = existing.find((t) => typeof t?.id === 'number');
+  if (reusable) {
+    await waitForTabReady(reusable.id);
+    return fn(reusable.id);
+  }
+  return withBackgroundTab('https://creator.xiaohongshu.com/new/note-manager?source=official', 0, fn);
+}
+
 async function collectXhsData() {
   const fansRaw = await withBackgroundTab('https://creator.xiaohongshu.com/statistics/fans-data', 3500, async (tabId) =>
     execInTab(tabId, async () => {
@@ -89,10 +103,33 @@ async function collectXhsData() {
   if (fansRaw?.error) throw new Error(fansRaw.error);
   const snapshots = normalizeXhsFanHistory(fansRaw?.body);
 
-  // Conservative DOM-only read on note-manager (no private note API calls).
-  const notesRaw = await withBackgroundTab('https://creator.xiaohongshu.com/new/note-manager', 4500, async (tabId) => {
+  // Conservative DOM-only read on note-manager (reuses already-open tab to avoid background throttling).
+  const notesRaw = await withXhsNoteManagerTab(async (tabId) => {
     const cards = [];
     const seen = new Set();
+    let reportedTotal = null;
+
+    // Wait actively (up to 18s) until cards render, login screen shows, or confirmed empty state appears.
+    const started = Date.now();
+    while (Date.now() - started < 18_000) {
+      const probe = await execInTab(tabId, () => {
+        const text = document.body.innerText || '';
+        const nodeCount = document.querySelectorAll('.note-card').length;
+        const isLogin =
+          /\/login(?:[/?#]|$)/.test(location.href) ||
+          (nodeCount === 0 && /扫码登录|手机号登录|验证码登录/.test(text));
+        const countMatch = text.match(/(?:全部|已发布)\s*(\d+)/);
+        const total = countMatch ? Number(countMatch[1]) : null;
+        const empty = /暂无笔记|还没有发布|暂无内容/.test(text);
+        return { nodeCount, isLogin, total, empty };
+      });
+      if (probe?.isLogin) throw new Error('小红书未登录，请先在 Chrome 登录创作者后台');
+      if (typeof probe?.total === 'number') reportedTotal = probe.total;
+      if (probe?.nodeCount > 0) break;
+      if (probe?.empty && (probe.total === 0 || probe.total == null)) break;
+      await sleep(600);
+    }
+
     for (let page = 0; page < 10; page += 1) {
       const snap = await execInTab(tabId, () => {
         const text = document.body.innerText || '';
@@ -107,13 +144,50 @@ async function collectXhsData() {
           } catch {
             id = '';
           }
+          if (!id) {
+            const link = c.querySelector('a[href*="/explore/"], a[href*="/note/"]');
+            const m = link?.getAttribute('href')?.match(/\/(?:explore|note)\/([\w-]+)/);
+            if (m) id = m[1];
+          }
           const cardText = c.innerText || '';
+          const normalizedCardText = cardText.replace(/[–—]/g, '-');
+
+          let title = (c.querySelector('.note-card__title')?.innerText || '').trim();
+          if (!title) {
+            title = (c.querySelector('[class*="title"]')?.innerText || '').trim();
+          }
+          if (!title) {
+            const lines = normalizedCardText
+              .split('\n')
+              .map((l) => l.trim())
+              .filter(
+                (l) =>
+                  l &&
+                  !/^\d{4}-\d{2}-\d{2}/.test(l) &&
+                  !/^[\d,.]+[万亿kmw]?$/i.test(l) &&
+                  !/^(?:仅互关好友可见|仅自己可见|审核中|未通过|定时发布|已发布|置顶)$/.test(l),
+              );
+            title = lines[0] || '';
+          }
+
+          let stats = [...c.querySelectorAll('.note-card__stat')].map((e) => e.innerText.trim());
+          if (stats.length < 5) {
+            stats = [...c.querySelectorAll('[class*="stat"]')].map((e) => e.innerText.trim()).filter(Boolean);
+          }
+          if (stats.length < 5) {
+            const metricNums = [...c.querySelectorAll('span, div')]
+              .filter((el) => el.children.length === 0)
+              .map((el) => el.textContent.trim())
+              .filter((v) => /^\d+(?:\.\d+)?[万亿kmw]?$/i.test(v));
+            if (metricNums.length >= 5) stats = metricNums.slice(-5);
+          }
+
           return {
             id,
-            title: (c.querySelector('.note-card__title')?.innerText || '').trim(),
-            unpublished: /审核中|审核未通过|定时发布|笔记未通过|未发布|草稿|已删除/.test(cardText),
-            time: (cardText.match(/\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/) || [])[0] || '',
-            stats: [...c.querySelectorAll('.note-card__stat')].map((e) => e.innerText.trim()),
+            title,
+            unpublished: /审核中|审核未通过|定时发布|笔记未通过|未发布|草稿|已删除/.test(normalizedCardText),
+            time: (normalizedCardText.match(/\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/) || [])[0] || '',
+            stats,
           };
         });
         const nextBtn = [...document.querySelectorAll('button,[role="button"],a')].find((e) => {
@@ -127,9 +201,11 @@ async function collectXhsData() {
           nextBtn.getAttribute('aria-disabled') === 'true' ||
           /disabled/.test(String(nextBtn.className));
         if (!ended) nextBtn.click();
-        return { items, ended, empty: /暂无笔记|还没有发布|暂无内容/.test(text) };
+        return { items, ended, empty: /暂无笔记|还没有发布|暂无内容/.test(text), pageText: text.slice(0, 600) };
       });
       if (snap?.error) throw new Error(snap.error);
+      const countFromPage = extractXhsReportedNoteCount(snap?.pageText);
+      if (typeof countFromPage === 'number') reportedTotal = countFromPage;
       let added = 0;
       for (const item of snap?.items ?? []) {
         if (item.id && !seen.has(item.id)) {
@@ -140,6 +216,12 @@ async function collectXhsData() {
       }
       if (snap?.ended || snap?.empty || (page > 0 && added === 0)) break;
       await sleep(1200);
+    }
+
+    if (cards.length === 0 && typeof reportedTotal === 'number' && reportedTotal > 0) {
+      throw new Error(
+        `小红书后台显示有 ${reportedTotal} 条笔记，但未读取到卡片（可能页面加载较慢或结构变化），请保持笔记管理页打开后重试`,
+      );
     }
     return cards;
   });
@@ -311,12 +393,18 @@ async function syncBindingAccount(bindingId) {
       submissionId,
     });
     const receipt = await pushSyncData(binding, payload);
-    const summary = `快照 ${receipt.snapshotsUpserted ?? snapshots.length} 条 · 作品 ${receipt.contentsUpserted ?? contents.length} 条`;
+    const summary = formatSyncSummary({
+      snapshots,
+      snapshotsUpserted: receipt.snapshotsUpserted,
+      contents,
+      contentsUpserted: receipt.contentsUpserted,
+      deduplicated: receipt.deduplicated,
+    });
     bindings[idx] = {
       ...binding,
       lastSyncAt: new Date().toISOString(),
       lastSyncStatus: 'success',
-      lastSyncSummary: receipt.deduplicated ? `${summary}（已去重）` : summary,
+      lastSyncSummary: summary,
       lastSyncError: null,
     };
     await saveBindings(bindings);

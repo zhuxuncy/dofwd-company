@@ -1,8 +1,13 @@
 import {
+  applyAnnotationReplanSchema,
   DomainError,
   EVIDENCE_WRITABLE_STATUSES,
   KNOWLEDGE_DOC_CATEGORIES,
   PERMISSION_LABEL_MAP,
+  proposeCyclePlanSchema,
+  putOperatingNodeIntoWatchSchema,
+  submitOperatingNodeQaReviewSchema,
+  updateOperatingNodeResultSchema,
   type AiRoleKey,
   type CreatorPlatform,
   type EnterprisePermission,
@@ -22,7 +27,10 @@ import {
   CONFIRMATION_ACTION_TYPES,
   appendAuditLog,
   appendBaselineProposalChanges,
+  applyAnnotationReplan,
+  applyCapabilityPolicyProposalAtomic,
   createBaselineProposal,
+  createCapabilityPolicyProposal,
   createChannelAccount,
   createConfirmationGate,
   createEvidenceItem,
@@ -43,19 +51,30 @@ import {
   getCohortReminderStatus,
   getControlSnapshot,
   getEnterpriseBudget,
+  getOperatingGoalContext,
   getProductProfile,
   getUnifiedActionInbox,
   getUsageSummary,
   getVisibleWorkspaceItemById,
   linkBaselineProposalToGate,
+  linkCapabilityProposalToGate,
   listChannelAccounts,
+  listEnterpriseCapabilities,
   listEnterpriseMembersAndInvites,
   listEnterpriseRolesAndSkills,
   listExperienceMemories,
   listResearchReports,
+  loadAuthorizedCapabilitySkill,
   normalizeEvidenceSourceType,
+  proposeCyclePlan,
+  putOperatingNodeIntoWatch,
   recordReviewOpinion,
+  resolveEnterpriseCapabilityPlan,
+  shouldRequireInternalQa,
   submitCustomerRetest,
+  submitOperatingNodeQaReview,
+  updateOperatingNodeResult,
+  verifyCapabilityProposalReadyForGate,
   verifyEffectiveDutyAuthority,
   verifyProposalReadyForGate,
   setCampaignCoverAsset,
@@ -77,7 +96,15 @@ import { buildReviewRequestPayload } from '../services/campaign-relay.js';
 import type { ChatEventBus } from '../services/chat-events.js';
 import type { ModelGatewayClient } from '../services/gateway-client.js';
 import { rewriteCampaignContent } from '../services/marketing-ai.js';
+import {
+  advanceOperatingCycleAutoPilot,
+  launchNodeQaReview,
+  publishOperatingHubEvent,
+  triggerOperatingHubWatchWakeup,
+  type OperatingHubDshRunner,
+} from '../services/operating-hub-runner.js';
 import type { StorageService } from '../services/s3.js';
+import { loadRuntimeSkillAssets } from '../services/skill-runtime-assets.js';
 import {
   hydrateVideoProject,
   listVisibleVideoProjects,
@@ -106,6 +133,9 @@ export interface PlatformMcpDeps {
   gateway: ModelGatewayClient;
   storage: StorageService;
   chatEvents: ChatEventBus;
+  dsh?: Partial<OperatingHubDshRunner> & {
+    syncCompanyConfig?: (enterpriseId: string) => Promise<unknown>;
+  };
 }
 
 export interface PlatformMcpToolDef {
@@ -814,6 +844,233 @@ export const PLATFORM_EXTRA_MCP_TOOLS: readonly PlatformMcpToolDef[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'company_get_operating_goal_context',
+    description: '[L0 只读] 读取指定白盒自主经营目标的完整上下文：目标定义、长期原则、剩余预算、最新轮次与节点、待处理批注、真实渠道同步数据、近期作品、产品档案及可选参考打法范例（REQ-065）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        goalId: { type: 'string', description: '经营目标 UUID' },
+      },
+      required: ['goalId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'company_propose_cycle_plan',
+    description: '[L2 写入] 总控依据真实数据与目标自主创建或更新本轮白盒执行节点计划（1～10 个节点，含 DAG 依赖校验、expectedPlanVersion 乐观锁与急停/预算硬护栏）。涉及对外发布须包含 publish_gate 节点。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        goalId: { type: 'string' },
+        cycleId: { type: 'string' },
+        expectedPlanVersion: { type: 'number' },
+        summary: { type: 'string' },
+        reason: { type: 'string' },
+        nodes: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 10,
+          items: {
+            type: 'object',
+            properties: {
+              nodeKey: { type: 'string' },
+              nodeKind: {
+                type: 'string',
+                enum: ['research', 'product_inspect', 'strategy', 'content_creation', 'publish_gate', 'data_review', 'custom'],
+              },
+              title: { type: 'string' },
+              description: { type: 'string' },
+              dependsOn: { type: 'array', items: { type: 'string' } },
+              ownerRoleKey: { type: 'string' },
+              inputContext: { type: 'object' },
+            },
+            required: ['nodeKey', 'nodeKind', 'title'],
+          },
+        },
+      },
+      required: ['goalId', 'expectedPlanVersion', 'summary', 'nodes'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'company_update_operating_node_result',
+    description: '[L2 写入] 回写白盒节点的执行状态、结论摘要、关键指标快照、关联产物引用与费用消耗。受服务端卡点护栏约束：publish_gate 永不可由 AI 放行，checkpoint 模式下 strategy 完成将强制停在 awaiting_human。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        nodeId: { type: 'string' },
+        status: {
+          type: 'string',
+          enum: ['running', 'awaiting_human', 'completed', 'failed', 'skipped', 'needs_revision'],
+        },
+        outputSummary: { type: 'string' },
+        outputMetrics: { type: 'object' },
+        artifactRefs: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              kind: { type: 'string', enum: ['campaign', 'workspace_item', 'video_project', 'channel_account', 'url'] },
+              id: { type: 'string' },
+              title: { type: 'string' },
+              url: { type: 'string' },
+            },
+            required: ['kind', 'id', 'title'],
+          },
+        },
+        inputContext: { type: 'object' },
+        costRmb: { type: 'number' },
+        durationMs: { type: 'number' },
+      },
+      required: ['nodeId', 'status'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'company_apply_annotation_replan',
+    description: '[L2 写入] 读取真人批注后提交结构化「纠偏响应卡」并修订本轮白盒节点图（增/改/标记 needs_revision 重跑）、记录 Revision Diff 并推进批注至 applied（REQ-065）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        goalId: { type: 'string' },
+        cycleId: { type: 'string' },
+        annotationId: { type: 'string' },
+        expectedPlanVersion: { type: 'number' },
+        aiResponse: {
+          type: 'object',
+          properties: {
+            understoodOpinion: { type: 'string' },
+            deviationDiagnosis: { type: 'string' },
+            plannedChangesSummary: { type: 'string' },
+          },
+          required: ['understoodOpinion', 'deviationDiagnosis', 'plannedChangesSummary'],
+        },
+        reason: { type: 'string' },
+        nodes: { type: 'array', minItems: 1, maxItems: 10 },
+        markRevisionNodeKeys: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['goalId', 'cycleId', 'annotationId', 'expectedPlanVersion', 'aiResponse', 'reason'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'company_submit_node_qa_review',
+    description: '[L2 写入] 供 A09 独立审查官提交节点产出审查评分（0-100）、红线判定、问题清单与修改指令；>=75 且无红线自动通过并生成 A01 总经理汇总，否则自动打回原岗重做（最多 2 次，超限升级老板仲裁，REQ-069）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        nodeId: { type: 'string' },
+        score: { type: 'number', minimum: 0, maximum: 100 },
+        hasRedlineViolation: { type: 'boolean' },
+        findings: { type: 'array', items: { type: 'string' } },
+        revisionInstructions: { type: 'string' },
+        summary: { type: 'string' },
+        gmSummary: { type: 'string' },
+        costRmb: { type: 'number' },
+      },
+      required: ['nodeId', 'score', 'summary'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'company_put_node_into_watch',
+    description: '[L2 写入] 当复盘等节点的外部前提尚未就绪（如新稿未发布回填链接、或未满 7 天观察期）时，主动转入 watching 等待观察态，由系统事件与定时巡检自动唤醒，严禁草率标记 completed 提前结束（REQ-069）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        nodeId: { type: 'string' },
+        watchType: {
+          type: 'string',
+          enum: ['await_publish_url', 'await_observation_window', 'await_channel_sync'],
+        },
+        waitingReason: { type: 'string' },
+        outputSummary: { type: 'string' },
+        outputMetrics: { type: 'object' },
+        artifactRefs: { type: 'array' },
+        campaignIds: { type: 'array', items: { type: 'string' } },
+        observationDays: { type: 'number', minimum: 1, maximum: 90 },
+        nextCheckHours: { type: 'number', minimum: 0.25, maximum: 168 },
+      },
+      required: ['nodeId', 'watchType', 'waitingReason'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'company_list_capabilities',
+    description: '[REQ-072 只读] 列出当前岗位可用的专业能力包简介、启用状态、工作方式模式、企业修订号与缺失必需技能（不返回技能正文）。',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'company_resolve_capability_plan',
+    description: '[REQ-072 只读] 按企业、项目与渠道解析本次唯一有效的工作方式策略与可用技能集合。executionMode 由服务端根据当前会话类型自动推导，严禁传参伪造。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        capabilityId: { type: 'string', description: '可选：content.xhs / content.wechat_oa；未传时按 channel 自动推断。' },
+        channel: { type: 'string', description: '渠道标识（如 xiaohongshu / wechat_oa / 小红书 / 公众号）。' },
+        projectCode: { type: 'string', description: '可选项目编号。' },
+        needsNewVisual: { type: 'boolean', description: '本次任务是否需要新制作配图。' },
+        campaignId: { type: 'string', description: '可选关联活动 ID。' },
+        runId: { type: 'string', description: '可选执行跟踪编号，用于关联 capability_run_records。' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'company_load_capability_skill',
+    description: '[REQ-072 实时鉴权] 通过服务端读取能力包内某项已启用 Skill 的完整 SOP 与文本附件，并自动记账到 capability_run_records。停用技能或越包读取会被实时拒绝。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        capabilityId: { type: 'string', description: '能力包标识：content.xhs / content.wechat_oa。' },
+        skillKey: { type: 'string', description: '业务键（如 content.xiaohongshu_note）或 DSH slug（如 content-xiaohongshu-note）。' },
+        channel: { type: 'string' },
+        projectCode: { type: 'string' },
+        campaignId: { type: 'string' },
+        runId: { type: 'string' },
+      },
+      required: ['capabilityId', 'skillKey'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'company_propose_capability_policy',
+    description: '[REQ-072 Plan] 当用户在日常对话中明确提出长期工作方式偏好（如「以后小红书出 5 个标题，先看文案再做图」）时，起草仅保存白名单差异的策略提案，返回 proposalId 与 contentSha256。随后须调用 company_request_human_confirmation(actionType="capability_policy_apply", payload={ proposalId, expectedSha256 }) 弹出确认卡等待真人拍板。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        capabilityId: { type: 'string', enum: ['content.xhs', 'content.wechat_oa'] },
+        title: { type: 'string', description: '简短提案标题（2–120 字）。' },
+        rationale: { type: 'string', description: '为什么建议这项调整。' },
+        when: {
+          type: 'object',
+          properties: {
+            projectCode: { type: 'string' },
+            channel: { type: 'string' },
+            needsNewVisual: { type: 'boolean' },
+          },
+          additionalProperties: false,
+        },
+        change: {
+          type: 'object',
+          properties: {
+            confirmCopyBeforeVisual: { type: 'boolean' },
+            confirmStoryboardBeforeVisual: { type: 'boolean' },
+            candidateTitleCount: { type: 'integer', minimum: 1, maximum: 5 },
+            draftDisplayOrder: { type: 'string', enum: ['title_first', 'body_first'] },
+          },
+          additionalProperties: false,
+        },
+      },
+      required: ['capabilityId', 'title', 'change'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export const PLATFORM_EXTRA_TOOL_NAMES = new Set(PLATFORM_EXTRA_MCP_TOOLS.map((t) => t.name));
@@ -1431,12 +1688,14 @@ export async function executePlatformExtraMcpTool(
 
     case 'company_toggle_skill': {
       assertAnyPerm(actor, ['product:edit', 'members:manage']);
-      return toggleOfficialSkill(deps.db, {
+      const result = await toggleOfficialSkill(deps.db, {
         enterpriseId: actor.enterpriseId,
         userId: actor.userId,
         skillKey: String(args.skillKey ?? ''),
         enabled: Boolean(args.enabled),
       });
+      void deps.dsh?.syncCompanyConfig?.(actor.enterpriseId).catch(() => {});
+      return result;
     }
 
     case 'company_check_duty_authority': {
@@ -1652,6 +1911,12 @@ export async function executePlatformExtraMcpTool(
           proposalId: String(validatedPayload.proposalId),
           expectedSha256: String(validatedPayload.expectedSha256),
         });
+      } else if (rawAction === 'capability_policy_apply') {
+        await verifyCapabilityProposalReadyForGate(deps.db, {
+          enterpriseId: actor.enterpriseId,
+          proposalId: String(validatedPayload.proposalId),
+          expectedSha256: String(validatedPayload.expectedSha256),
+        });
       }
       const gate = await createConfirmationGate(deps.db, {
         enterpriseId: actor.enterpriseId,
@@ -1664,6 +1929,13 @@ export async function executePlatformExtraMcpTool(
       });
       if (rawAction === 'baseline_change_apply') {
         await linkBaselineProposalToGate(deps.db, {
+          enterpriseId: actor.enterpriseId,
+          proposalId: String(gate.payload.proposalId),
+          expectedSha256: String(gate.payload.expectedSha256),
+          gateId: gate.id,
+        });
+      } else if (rawAction === 'capability_policy_apply') {
+        await linkCapabilityProposalToGate(deps.db, {
           enterpriseId: actor.enterpriseId,
           proposalId: String(gate.payload.proposalId),
           expectedSha256: String(gate.payload.expectedSha256),
@@ -1707,6 +1979,364 @@ export async function executePlatformExtraMcpTool(
         gateId: gate.id,
         status: gate.status,
         note: '已在当前线程弹出安全录入入口，密钥将直连模型网关加密落盘，绝不进入模型上下文。',
+      };
+    }
+
+    case 'company_get_operating_goal_context': {
+      const goalId = String(args.goalId ?? '').trim();
+      if (!goalId) {
+        throw new DomainError('VALIDATION_ERROR', '缺少 goalId', {
+          operation: 'dsh.mcp.operating_hub.context',
+        });
+      }
+      return await getOperatingGoalContext(deps.db, actor.enterpriseId, goalId);
+    }
+
+    case 'company_propose_cycle_plan': {
+      if (actor.role !== 'owner' && actor.role !== 'admin' && !actor.isCoordinator) {
+        throw new DomainError('FORBIDDEN', '仅管理员或总控会话可提交本轮经营节点计划', {
+          operation: 'dsh.mcp.operating_hub.propose',
+        });
+      }
+      const parsed = proposeCyclePlanSchema.safeParse(args);
+      if (!parsed.success) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          parsed.error.issues.map((i) => i.message).join('；') || '规划参数无效',
+          { operation: 'dsh.mcp.operating_hub.propose' },
+        );
+      }
+      const planResult = await proposeCyclePlan(deps.db, actor.enterpriseId, actor.userId, parsed.data);
+      publishOperatingHubEvent(deps.chatEvents, actor.enterpriseId, {
+        goalId: planResult.cycle.goalId,
+        cycleId: planResult.cycle.id,
+        reason: 'plan_proposed',
+      });
+      if (deps.dsh?.createAndPromptSession && deps.dsh?.getSessionLatestTurnSummary) {
+        const runner = deps.dsh as OperatingHubDshRunner;
+        setImmediate(() => {
+          void advanceOperatingCycleAutoPilot(
+            { db: deps.db, dsh: runner },
+            {
+              enterpriseId: actor.enterpriseId,
+              goalId: planResult.cycle.goalId,
+              cycleId: planResult.cycle.id,
+              userId: actor.userId,
+            },
+          ).catch(() => undefined);
+        });
+      }
+      return planResult;
+    }
+
+    case 'company_update_operating_node_result': {
+      const parsed = updateOperatingNodeResultSchema.safeParse(args);
+      if (!parsed.success) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          parsed.error.issues.map((i) => i.message).join('；') || '节点回写参数无效',
+          { operation: 'dsh.mcp.operating_hub.update_node' },
+        );
+      }
+
+      const updateResult = await updateOperatingNodeResult(
+        deps.db,
+        actor.enterpriseId,
+        actor.userId,
+        {
+          ...parsed.data,
+          dshSessionId: parsed.data.dshSessionId || actor.dshSessionId,
+        },
+        { callerIsAi: true },
+      );
+
+      // REQ-069 two-tier QA/GM review loop: core deliverables route through A09 before unlocking downstream.
+      const needsInternalQa =
+        !updateResult.budgetFuseTripped &&
+        parsed.data.status === 'completed' &&
+        shouldRequireInternalQa(updateResult.node.nodeKind) &&
+        updateResult.node.qaStatus !== 'approved' &&
+        Boolean(deps.dsh?.createAndPromptSession && deps.dsh?.getSessionLatestTurnSummary);
+
+      if (needsInternalQa) {
+        const runner = deps.dsh as OperatingHubDshRunner;
+        const qaNode = await launchNodeQaReview(
+          { db: deps.db, dsh: runner, chatEvents: deps.chatEvents },
+          {
+            enterpriseId: actor.enterpriseId,
+            nodeId: updateResult.node.id,
+            userId: actor.userId,
+            draftSummary: updateResult.node.outputSummary,
+            dispatchAi: true,
+          },
+        );
+        return {
+          ...updateResult,
+          node: qaNode.node,
+          qaDispatched: qaNode.dispatched,
+          qaSessionId: qaNode.dshSessionId,
+        };
+      }
+
+      publishOperatingHubEvent(deps.chatEvents, actor.enterpriseId, {
+        goalId: updateResult.node.goalId,
+        cycleId: updateResult.node.cycleId,
+        nodeId: updateResult.node.id,
+        reason: 'node_updated',
+      });
+
+      if (
+        !updateResult.gateEnforced &&
+        !updateResult.budgetFuseTripped &&
+        updateResult.node.status === 'completed' &&
+        deps.dsh?.createAndPromptSession &&
+        deps.dsh?.getSessionLatestTurnSummary
+      ) {
+        const runner = deps.dsh as OperatingHubDshRunner;
+        setImmediate(() => {
+          void advanceOperatingCycleAutoPilot(
+            { db: deps.db, dsh: runner },
+            {
+              enterpriseId: actor.enterpriseId,
+              goalId: updateResult.node.goalId,
+              cycleId: updateResult.node.cycleId,
+              userId: actor.userId,
+            },
+          ).catch(() => undefined);
+        });
+      }
+      return updateResult;
+    }
+
+    case 'company_submit_node_qa_review': {
+      if (!actor.isCoordinator && actor.roleKey !== 'role_a09') {
+        throw new DomainError(
+          'FORBIDDEN',
+          '仅 A09 独立审查官或总控可提交节点独立审查裁决',
+          { operation: 'dsh.mcp.operating_hub.qa_submit', field: 'roleKey' },
+        );
+      }
+      const parsed = submitOperatingNodeQaReviewSchema.safeParse(args);
+      if (!parsed.success) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          parsed.error.issues.map((i) => i.message).join('；') || '审查结果参数无效',
+          { operation: 'dsh.mcp.operating_hub.qa_submit' },
+        );
+      }
+      const qaResult = await submitOperatingNodeQaReview(deps.db, actor.enterpriseId, actor.userId, {
+        ...parsed.data,
+        dshSessionId: parsed.data.dshSessionId || actor.dshSessionId,
+      });
+      publishOperatingHubEvent(deps.chatEvents, actor.enterpriseId, {
+        goalId: qaResult.node.goalId,
+        cycleId: qaResult.node.cycleId,
+        nodeId: qaResult.node.id,
+        reason: `qa_${qaResult.outcome.verdict}`,
+      });
+      if (
+        !qaResult.budgetFuseTripped &&
+        deps.dsh?.createAndPromptSession &&
+        deps.dsh?.getSessionLatestTurnSummary
+      ) {
+        const runner = deps.dsh as OperatingHubDshRunner;
+        if (qaResult.outcome.verdict === 'rejected' || qaResult.outcome.nextNodeStatus === 'completed') {
+          setImmediate(() => {
+            void advanceOperatingCycleAutoPilot(
+              { db: deps.db, dsh: runner },
+              {
+                enterpriseId: actor.enterpriseId,
+                goalId: qaResult.node.goalId,
+                cycleId: qaResult.node.cycleId,
+                userId: actor.userId,
+              },
+            )
+              .then(() =>
+                qaResult.node.nodeKind === 'data_review' && qaResult.outcome.nextNodeStatus === 'completed'
+                  ? triggerOperatingHubWatchWakeup(
+                      { db: deps.db, dsh: runner, chatEvents: deps.chatEvents },
+                      { enterpriseId: actor.enterpriseId, goalId: qaResult.node.goalId, trigger: 'timer' },
+                    )
+                  : undefined,
+              )
+              .catch(() => undefined);
+          });
+        }
+      }
+      return qaResult;
+    }
+
+    case 'company_put_node_into_watch': {
+      const parsed = putOperatingNodeIntoWatchSchema.safeParse(args);
+      if (!parsed.success) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          parsed.error.issues.map((i) => i.message).join('；') || '进入观察态参数无效',
+          { operation: 'dsh.mcp.operating_hub.watch' },
+        );
+      }
+      const watched = await putOperatingNodeIntoWatch(deps.db, actor.enterpriseId, actor.userId, {
+        ...parsed.data,
+        dshSessionId: parsed.data.dshSessionId || actor.dshSessionId,
+      });
+      publishOperatingHubEvent(deps.chatEvents, actor.enterpriseId, {
+        goalId: watched.goalId,
+        cycleId: watched.cycleId,
+        nodeId: watched.id,
+        reason: 'node_watching',
+      });
+      return { node: watched };
+    }
+
+    case 'company_apply_annotation_replan': {
+      if (actor.role !== 'owner' && actor.role !== 'admin' && !actor.isCoordinator) {
+        throw new DomainError('FORBIDDEN', '仅管理员或总控会话可执行批注纠偏重规划', {
+          operation: 'dsh.mcp.operating_hub.replan',
+        });
+      }
+      const parsed = applyAnnotationReplanSchema.safeParse(args);
+      if (!parsed.success) {
+        throw new DomainError(
+          'VALIDATION_ERROR',
+          parsed.error.issues.map((i) => i.message).join('；') || '纠偏重规划参数无效',
+          { operation: 'dsh.mcp.operating_hub.replan' },
+        );
+      }
+      const replanResult = await applyAnnotationReplan(deps.db, actor.enterpriseId, actor.userId, parsed.data);
+      publishOperatingHubEvent(deps.chatEvents, actor.enterpriseId, {
+        goalId: replanResult.cycle.goalId,
+        cycleId: replanResult.cycle.id,
+        reason: 'replan_applied',
+      });
+      if (deps.dsh?.createAndPromptSession && deps.dsh?.getSessionLatestTurnSummary) {
+        const runner = deps.dsh as OperatingHubDshRunner;
+        setImmediate(() => {
+          void advanceOperatingCycleAutoPilot(
+            { db: deps.db, dsh: runner },
+            {
+              enterpriseId: actor.enterpriseId,
+              goalId: replanResult.cycle.goalId,
+              cycleId: replanResult.cycle.id,
+              userId: actor.userId,
+            },
+          ).catch(() => undefined);
+        });
+      }
+      return replanResult;
+    }
+
+    case 'company_list_capabilities': {
+      const targetRole = actor.isCoordinator ? 'role_a04' : actor.roleKey;
+      const items = await listEnterpriseCapabilities(deps.db, actor.enterpriseId, {
+        roleKey: targetRole,
+      });
+      return {
+        capabilities: items.map((c) => ({
+          capabilityId: c.capabilityId,
+          name: c.name,
+          description: c.description,
+          baseVersion: c.baseVersion,
+          revision: c.revision,
+          enabled: c.enabled,
+          ready: c.ready,
+          mode: c.mode,
+          defaultChannels: c.defaultChannels,
+          requiredSkillKeys: c.requiredSkillKeys,
+          optionalSkillKeys: c.optionalSkillKeys,
+          missingRequiredSkillKeys: c.missingRequiredSkillKeys,
+          effectiveSkillKeys: c.effectiveSkillKeys,
+          activeRuleCount: c.activeRules.length,
+        })),
+      };
+    }
+
+    case 'company_resolve_capability_plan': {
+      // Zero-trust server derivation: never accept model/client-supplied executionMode.
+      const executionMode = actor.roomKind === 'operating_hub' ? 'autonomous' : 'interactive';
+      const targetRole = actor.isCoordinator ? 'role_a04' : actor.roleKey;
+      const runId =
+        typeof args.runId === 'string' && args.runId.trim()
+          ? args.runId.trim()
+          : actor.dshSessionId || undefined;
+      return resolveEnterpriseCapabilityPlan(deps.db, {
+        enterpriseId: actor.enterpriseId,
+        roleKey: targetRole,
+        capabilityId: typeof args.capabilityId === 'string' ? args.capabilityId : null,
+        channel: typeof args.channel === 'string' ? args.channel : null,
+        projectCode: typeof args.projectCode === 'string' ? args.projectCode : null,
+        needsNewVisual: typeof args.needsNewVisual === 'boolean' ? args.needsNewVisual : null,
+        campaignId: typeof args.campaignId === 'string' ? args.campaignId : null,
+        executionMode,
+        runId,
+        dshSessionId: actor.dshSessionId || null,
+      });
+    }
+
+    case 'company_load_capability_skill': {
+      const executionMode = actor.roomKind === 'operating_hub' ? 'autonomous' : 'interactive';
+      const targetRole = actor.isCoordinator ? 'role_a04' : actor.roleKey;
+      const runId =
+        typeof args.runId === 'string' && args.runId.trim()
+          ? args.runId.trim()
+          : actor.dshSessionId || undefined;
+      const loaded = await loadAuthorizedCapabilitySkill(deps.db, {
+        enterpriseId: actor.enterpriseId,
+        roleKey: targetRole,
+        capabilityId: String(args.capabilityId ?? ''),
+        skillKey: String(args.skillKey ?? ''),
+        executionMode,
+        runId,
+        dshSessionId: actor.dshSessionId || null,
+        projectCode: typeof args.projectCode === 'string' ? args.projectCode : null,
+        channel: typeof args.channel === 'string' ? args.channel : null,
+        campaignId: typeof args.campaignId === 'string' ? args.campaignId : null,
+      });
+      const assets = await loadRuntimeSkillAssets({
+        db: deps.db,
+        storage: deps.storage,
+        enterpriseId: actor.enterpriseId,
+        activeSkills: [loaded.skill],
+      });
+      return {
+        capabilityId: loaded.capabilityId,
+        baseVersion: loaded.baseVersion,
+        revision: loaded.revision,
+        skillKey: loaded.skill.skillKey,
+        dshName: loaded.dshName,
+        name: loaded.skill.name,
+        version: loaded.skill.version,
+        triggerHint: loaded.skill.triggerHint,
+        instructions: loaded.skill.instructions,
+        outputFormat: loaded.skill.outputFormat,
+        guardChecklist: loaded.skill.guardChecklist,
+        assets: assets.map((a) => ({
+          category: a.category,
+          relativePath: a.relativePath,
+          content: a.content,
+        })),
+      };
+    }
+
+    case 'company_propose_capability_policy': {
+      assertAnyPerm(actor, ['members:manage', 'product:edit']);
+      const proposal = await createCapabilityPolicyProposal(deps.db, {
+        enterpriseId: actor.enterpriseId,
+        capabilityId: String(args.capabilityId ?? ''),
+        title: String(args.title ?? ''),
+        rationale: typeof args.rationale === 'string' ? args.rationale : undefined,
+        when: args.when,
+        change: args.change,
+        source: 'user_confirmed',
+        dshSessionId: actor.dshSessionId || null,
+        createdByUserId: actor.userId,
+      });
+      return {
+        proposalId: proposal.id,
+        contentSha256: proposal.contentSha256,
+        expectedRevision: proposal.expectedRevision,
+        diffPreview: proposal.diffPreview,
+        nextStepHint:
+          '请立即调用 company_request_human_confirmation(actionType="capability_policy_apply", payload={ proposalId, expectedSha256: contentSha256 }) 弹出确认卡等待真人确认。',
       };
     }
 

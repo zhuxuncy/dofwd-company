@@ -6,11 +6,10 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test src/pages/app/chat/markdown-blocks.test.ts src/pages/app/chat/smart-ui/tool-extractors.test.ts src/components/pagination-utils.test.ts",
+    "test": "node --experimental-strip-types --test src/pages/app/chat/markdown-blocks.test.ts src/pages/app/chat/smart-ui/tool-extractors.test.ts src/components/pagination-utils.test.ts src/components/form/form-controls.test.ts src/pages/app/operating-hub/hq-helpers.test.ts src/pages/app/video/visual-review.test.ts src/pages/app/video/precision-utils.test.ts src/pages/app/video/canvas-utils.test.ts",
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
-    "@dofwd-company/pet-engine": "workspace:*",
     "@dofwd-company/video-core": "workspace:*",
     "lucide-react": "^0.540.0",
     "motion": "^15.0.3",

@@ -51,6 +51,7 @@ export const CHAT_SSE_EVENT_TYPES = [
   'video.project.updated',
   'video.action.prepared',
   'video.render.updated',
+  'operating_hub.updated',
 ] as const;
 export type ChatSseEventType = (typeof CHAT_SSE_EVENT_TYPES)[number];
 

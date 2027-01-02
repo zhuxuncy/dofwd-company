@@ -4,6 +4,7 @@ import { apiRequest, type AdminInfo } from '../../api/client';
 import { RefreshingTableFrame, TableSkeleton } from '../../components/AppLoading';
 import { AppPagination, useClientPagination } from '../../components/AppPagination';
 import { ConfirmModal } from '../../components/ConfirmModal';
+import { AppCheckbox } from '../../components/form';
 import { useToast } from '../../components/ToastProvider';
 
 interface AdminRow {
@@ -190,14 +191,13 @@ export function AdminAdminsPage({ currentAdmin }: { currentAdmin: AdminInfo }) {
                 onChange={(e) => setForm({ ...form, password: e.target.value })}
               />
             </label>
-            <label className="row" style={{ gap: 8, cursor: 'pointer', fontSize: 'var(--text-support)' }}>
-              <input
-                type="checkbox"
-                checked={form.isOwner}
-                onChange={(e) => setForm({ ...form, isOwner: e.target.checked })}
-              />
-              <span>授予「平台负责人」权限（可管理其他管理员账号）</span>
-            </label>
+            <AppCheckbox
+              size="sm"
+              checked={form.isOwner}
+              onChange={(checked) => setForm({ ...form, isOwner: checked })}
+              label="授予「平台负责人」权限（可管理其他管理员账号）"
+              style={{ fontSize: 'var(--text-support)' }}
+            />
             <div className="row" style={{ justifyContent: 'flex-end' }}>
               <button type="button" className="ui-btn ui-btn-sm" onClick={() => setCreateOpen(false)}>取消</button>
               <button type="submit" className="ui-btn ui-btn-primary ui-btn-sm">确认创建</button>

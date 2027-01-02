@@ -21,7 +21,7 @@ import {
 } from '../../api/client';
 import { TableSkeleton } from '../../components/AppLoading';
 import { AppPagination, useClientPagination } from '../../components/AppPagination';
-import { AppSelect } from '../../components/AppSelect';
+import { AppCheckbox, AppSelect } from '../../components/form';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ConfirmModal } from '../../components/ConfirmModal';
 import { useToast } from '../../components/ToastProvider';
@@ -802,11 +802,11 @@ export function MembersTab({
                         cursor: allowed ? 'pointer' : 'not-allowed',
                       }}
                     >
-                      <input
-                        type="checkbox"
+                      <AppCheckbox
+                        size="sm"
                         checked={checked}
                         disabled={!allowed}
-                        style={{ flex: 'none', width: 'auto', marginTop: 2 }}
+                        style={{ marginTop: 2 }}
                         onChange={() => {
                           setPresetLabel('自定义权限');
                           togglePerm(invitePerms, item.key, setInvitePerms);
@@ -882,11 +882,11 @@ export function MembersTab({
                       alignItems: 'flex-start',
                     }}
                   >
-                    <input
-                      type="checkbox"
+                    <AppCheckbox
+                      size="sm"
                       checked={editPerms.includes(item.key)}
                       disabled={!allowed}
-                      style={{ flex: 'none', width: 'auto', marginTop: 2 }}
+                      style={{ marginTop: 2 }}
                       onChange={() => togglePerm(editPerms, item.key, setEditPerms)}
                     />
                     <div style={{ flex: 1, minWidth: 0 }}>

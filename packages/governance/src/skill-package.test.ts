@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  DSH_SKILL_NAME_RE,
   DomainError,
   OFFICIAL_SKILLS,
+  isValidDshSkillName,
   parseSkillMarkdown,
+  renderDshSkillMarkdown,
   renderSkillMarkdown,
+  resolveDshSkillInvocationNames,
+  skillKeyToDshName,
   validateSkillFileRelativePath,
 } from '@dofwd-company/contracts';
 import { buildZipArchive, parseAndValidateSkillZip } from './skill-zip.js';
@@ -127,5 +132,90 @@ test('parseAndValidateSkillZip rejects zip-slip, missing SKILL.md, and binary fi
   assert.throws(
     () => parseAndValidateSkillZip(binaryRef),
     (err: unknown) => err instanceof DomainError && err.message.includes('二进制'),
+  );
+});
+
+test('REQ-071: all 36 official skills map to unique valid DSH kebab-case names with non-empty descriptions', () => {
+  assert.equal(OFFICIAL_SKILLS.length, 36);
+  const a04Defaults = OFFICIAL_SKILLS.filter((s) => s.roleKey === 'role_a04' && s.defaultEnabled);
+  assert.equal(a04Defaults.length, 12);
+
+  const byRole = new Map<string, typeof OFFICIAL_SKILLS[number][]>();
+  for (const seed of OFFICIAL_SKILLS) {
+    const list = byRole.get(seed.roleKey) ?? [];
+    list.push(seed);
+    byRole.set(seed.roleKey, list);
+  }
+
+  for (const [roleKey, skills] of byRole.entries()) {
+    const resolved = resolveDshSkillInvocationNames(skills);
+    const seen = new Set<string>();
+    for (const { item, dshName, collision } of resolved) {
+      assert.equal(collision, false, `unexpected collision for ${roleKey}/${item.skillKey}`);
+      assert.ok(isValidDshSkillName(dshName), `invalid dshName ${dshName} for ${item.skillKey}`);
+      assert.match(dshName, DSH_SKILL_NAME_RE);
+      assert.ok(!seen.has(dshName), `duplicate dshName ${dshName} in ${roleKey}`);
+      seen.add(dshName);
+
+      const md = renderDshSkillMarkdown({
+        dshName,
+        name: item.name,
+        skillKey: item.skillKey,
+        roleKey: item.roleKey,
+        triggerHint: item.triggerHint,
+        instructions: item.instructions,
+        outputFormat: item.outputFormat,
+        guardChecklist: item.guardChecklist,
+        defaultEnabled: item.defaultEnabled,
+        version: item.version,
+      });
+      assert.match(md, new RegExp(`^name:\\s*${dshName}$`, 'm'));
+      assert.match(md, /^display_name:\s*.+$/m);
+      assert.match(md, new RegExp(`^skill_key:\\s*${item.skillKey.replace('.', '\\.')}$`, 'm'));
+      const descMatch = /^description:\s*(.+)$/m.exec(md);
+      assert.ok(descMatch?.[1]?.trim() && descMatch[1].trim() !== '""', `empty description for ${item.skillKey}`);
+    }
+  }
+});
+
+test('REQ-071: collision resolution preserves official canonical name, hashes custom conflicts, and handles empty hints', () => {
+  const official = { skillKey: 'content.xiaohongshu_note', source: 'platform' as const };
+  const customConflict = { skillKey: 'content.xiaohongshu-note', source: 'custom' as const };
+  const resolved = resolveDshSkillInvocationNames([customConflict, official]);
+
+  assert.equal(resolved[1]!.dshName, 'content-xiaohongshu-note');
+  assert.equal(resolved[1]!.collision, false);
+  assert.equal(resolved[0]!.collision, true);
+  assert.ok(resolved[0]!.dshName.startsWith('content-xiaohongshu-note-'));
+  assert.ok(isValidDshSkillName(resolved[0]!.dshName));
+  assert.notEqual(resolved[0]!.dshName, resolved[1]!.dshName);
+
+  // Pure non-ASCII key falls back to skill-<8hex>.
+  const fallbackName = skillKeyToDshName('自定义中文技能');
+  assert.match(fallbackName, /^skill-[a-f0-9]{8}$/);
+  assert.ok(isValidDshSkillName(fallbackName));
+
+  // Empty triggerHint still emits a non-empty description.
+  const emptyHintMd = renderDshSkillMarkdown({
+    dshName: fallbackName,
+    name: '中文技能',
+    skillKey: '自定义中文技能',
+    roleKey: 'role_a04',
+    triggerHint: '   ',
+    instructions: '执行步骤 1',
+  });
+  assert.match(emptyHintMd, /^description:\s*"?中文技能（自定义中文技能）"?$/m);
+
+  // Invalid dshName is rejected at boundary.
+  assert.throws(
+    () =>
+      renderDshSkillMarkdown({
+        dshName: 'content.xiaohongshu_note',
+        name: '非法调用名',
+        skillKey: 'content.xiaohongshu_note',
+        roleKey: 'role_a04',
+        instructions: '执行步骤 1',
+      }),
+    (err: unknown) => err instanceof DomainError && err.code === 'VALIDATION_ERROR',
   );
 });

@@ -42,25 +42,13 @@ export function CommandPalette({
     { key: 'new', label: '创办新 AI 公司', hint: '向导', run: () => navigate('/app/new') },
     ...(activeEnterprise && visible
       ? [
-          { key: 'chat', label: `${activeEnterprise.name} · 任务工作台`, hint: 'Task Threads', run: () => navigate(`/app/c/${activeEnterprise.id}`) },
-          { key: 'overview', label: `${activeEnterprise.name} · 概览`, hint: '当前公司', run: () => navigate(`/app/c/${activeEnterprise.id}/overview`) },
-          { key: 'operating', label: `${activeEnterprise.name} · 经营总览`, hint: '目标授权、S07 复查与 S08 交接', run: () => navigate(`/app/c/${activeEnterprise.id}/operating`) },
-          ...(visible.product
-            ? [{ key: 'product', label: `${activeEnterprise.name} · 知识与产品`, hint: '档案、证据、知识与记忆', run: () => navigate(`/app/c/${activeEnterprise.id}/product`) }]
-            : []),
-          ...(visible.campaigns || visible.analytics
-            ? [{ key: 'growth', label: `${activeEnterprise.name} · 推广与渠道`, hint: '发布审稿、渠道同步与复盘', run: () => navigate(`/app/c/${activeEnterprise.id}/campaigns`) }]
-            : []),
-          ...(visible.analytics
-            ? [{ key: 'channels', label: `${activeEnterprise.name} · 渠道账号`, hint: '5 大创作者平台同步', run: () => navigate(`/app/c/${activeEnterprise.id}/campaigns?tab=channels`) }]
-            : []),
-          ...(visible.spaces
-            ? [{ key: 'spaces', label: `${activeEnterprise.name} · 文件与草稿`, hint: '个人草稿、素材与 AI 归档', run: () => navigate(`/app/c/${activeEnterprise.id}/spaces`) }]
-            : []),
-          { key: 'models', label: `${activeEnterprise.name} · 公司模型配置`, hint: '6用途模型池', run: () => navigate(`/app/c/${activeEnterprise.id}/models`) },
-          ...(visible.governanceHub
-            ? [{ key: 'govhub', label: `${activeEnterprise.name} · 团队与治理`, hint: '成员/预算/审计', run: () => navigate(`/app/c/${activeEnterprise.id}/governance-hub`) }]
-            : []),
+          { key: 'operating', label: `${activeEnterprise.name} · AI 公司`, hint: '自主经营工作台、成品审阅与回填', run: () => navigate(`/app/c/${activeEnterprise.id}/operating`) },
+          { key: 'works', label: `${activeEnterprise.name} · 作品与资料`, hint: '推广作品、渠道效果、调研文档与产品库', run: () => navigate(`/app/c/${activeEnterprise.id}/works`) },
+          { key: 'channels', label: `${activeEnterprise.name} · 渠道与效果`, hint: '创作者渠道同步与真实复盘', run: () => navigate(`/app/c/${activeEnterprise.id}/works?tab=channels`) },
+          { key: 'docs', label: `${activeEnterprise.name} · 调研与文档`, hint: '草稿、调研报告与附件归档', run: () => navigate(`/app/c/${activeEnterprise.id}/works?tab=docs`) },
+          { key: 'admin', label: `${activeEnterprise.name} · 公司管理`, hint: '公司章程、AI 员工、成员与模型', run: () => navigate(`/app/c/${activeEnterprise.id}/company-admin`) },
+          { key: 'models', label: `${activeEnterprise.name} · 模型配置`, hint: '6 用途模型池', run: () => navigate(`/app/c/${activeEnterprise.id}/company-admin?tab=models`) },
+          { key: 'chat', label: `${activeEnterprise.name} · 临时对话`, hint: '新建单次问答 / 改稿', run: () => navigate(`/app/c/${activeEnterprise.id}`) },
           ...(canStop
             ? [{ key: 'stop', label: '独立紧急停派 / 人工接管', hint: '⌘.', run: onOpenEmergency }]
             : []),
@@ -72,7 +60,7 @@ export function CommandPalette({
         key: `ent-${ent.id}`,
         label: `切换 AI 公司：${ent.name}`,
         hint: ent.slug,
-        run: () => navigate(`/app/c/${ent.id}`),
+        run: () => navigate(`/app/c/${ent.id}/operating`),
       })),
     { key: 'settings', label: '偏好设置（外观 / 强调色 / 安全）', hint: '设置', run: onOpenSettings },
   ];

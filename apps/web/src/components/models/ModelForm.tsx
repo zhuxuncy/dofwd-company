@@ -9,6 +9,7 @@ import {
   type ModelVendor,
   type VendorPresetRecord,
 } from '../../api/client';
+import { AppCheckbox } from '../form';
 import { ModelSelect, type ModelSelectOption } from './ModelSelect';
 import { ProviderLogo, regionLabel } from './ProviderLogo';
 
@@ -570,14 +571,13 @@ export function ModelForm({
 
       {vendor !== 'synthetic_mock' && detectedKind !== 'video' && !categoryConflict && (
         <div className="ui-card-subtle stack" style={{ gap: 10 }}>
-          <label className="row" style={{ gap: 8, fontSize: 'var(--text-caption)', color: 'var(--fg-secondary)' }}>
-            <input
-              type="checkbox"
-              checked={pricingOpen}
-              onChange={(e) => setPricingOpen(e.target.checked)}
-            />
-            自定义单价（可选 · 留空自动套用平台官方参考价表）
-          </label>
+          <AppCheckbox
+            size="sm"
+            checked={pricingOpen}
+            onChange={setPricingOpen}
+            label="自定义单价（可选 · 留空自动套用平台官方参考价表）"
+            style={{ fontSize: 'var(--text-caption)', color: 'var(--fg-secondary)' }}
+          />
           {pricingOpen && (
             <div className="models-form-grid">
               <div className="ui-label">
@@ -665,8 +665,8 @@ export function ModelForm({
 
       {scope === 'admin' && !categoryConflict && (
         <label className="row" style={{ gap: 8, fontSize: 'var(--text-caption)', color: 'var(--fg-secondary)' }}>
-          <input
-            type="checkbox"
+          <AppCheckbox
+            size="sm"
             checked={
               detectedKind === 'audio'
                 ? isAudioDefault
@@ -676,11 +676,11 @@ export function ModelForm({
                     ? isImageDefault
                     : isDefault
             }
-            onChange={(e) => {
-              if (detectedKind === 'audio') setIsAudioDefault(e.target.checked);
-              else if (detectedKind === 'video') setIsVideoDefault(e.target.checked);
-              else if (detectedKind === 'image') setIsImageDefault(e.target.checked);
-              else setIsDefault(e.target.checked);
+            onChange={(checked) => {
+              if (detectedKind === 'audio') setIsAudioDefault(checked);
+              else if (detectedKind === 'video') setIsVideoDefault(checked);
+              else if (detectedKind === 'image') setIsImageDefault(checked);
+              else setIsDefault(checked);
             }}
           />
           {detectedKind === 'audio'

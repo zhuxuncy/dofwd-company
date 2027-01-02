@@ -59,9 +59,21 @@ function parseRoleKeyOptional(raw: string | undefined): AiRoleKey | undefined {
   return (AI_ROLE_KEYS as readonly string[]).includes(trimmed) ? (trimmed as AiRoleKey) : undefined;
 }
 
+function refreshDshSkills(
+  dsh: { syncCompanyConfig(enterpriseId: string): Promise<unknown> } | undefined,
+  enterpriseId: string,
+): void {
+  void dsh?.syncCompanyConfig(enterpriseId).catch(() => {});
+}
+
 export function registerSkillRoutes(
   app: FastifyInstance,
-  deps: { db: AppDatabase; redis: RedisService; storage: StorageService },
+  deps: {
+    db: AppDatabase;
+    redis: RedisService;
+    storage: StorageService;
+    dsh?: { syncCompanyConfig(enterpriseId: string): Promise<unknown> };
+  },
 ): void {
   app.get<{ Params: { enterpriseId: string } }>(
     '/api/enterprises/:enterpriseId/ai-roles',
@@ -89,6 +101,7 @@ export function registerSkillRoutes(
         enabled: input.enabled,
         userId: user.id,
       });
+      refreshDshSkills(deps.dsh, enterpriseId);
       return reply.send(result);
     },
   );
@@ -123,6 +136,7 @@ export function registerSkillRoutes(
         userId: user.id,
         ...input,
       });
+      refreshDshSkills(deps.dsh, enterpriseId);
       return reply.code(201).send({ skill });
     },
   );
@@ -139,6 +153,7 @@ export function registerSkillRoutes(
         userId: user.id,
         ...input,
       });
+      refreshDshSkills(deps.dsh, enterpriseId);
       return reply.send({ skill });
     },
   );
@@ -156,6 +171,7 @@ export function registerSkillRoutes(
       await Promise.all(
         result.objectKeys.map((key) => deps.storage.deleteObject(key).catch(() => undefined)),
       );
+      refreshDshSkills(deps.dsh, enterpriseId);
       return reply.send({ ok: result.ok, id: result.id });
     },
   );
@@ -223,6 +239,7 @@ export function registerSkillRoutes(
         if (result.previousObjectKey) {
           await deps.storage.deleteObject(result.previousObjectKey).catch(() => undefined);
         }
+        refreshDshSkills(deps.dsh, enterpriseId);
         return reply.code(201).send({ file: result.file });
       } catch (error) {
         await deps.storage.deleteObject(objectKey).catch(() => undefined);
@@ -261,6 +278,7 @@ export function registerSkillRoutes(
         userId: user.id,
         reason: typeof body.reason === 'string' ? body.reason : undefined,
       });
+      refreshDshSkills(deps.dsh, enterpriseId);
       return reply.send({ skill });
     },
   );
@@ -301,6 +319,7 @@ export function registerSkillRoutes(
         userId: user.id,
       });
       await deps.storage.deleteObject(deleted.objectKey).catch(() => undefined);
+      refreshDshSkills(deps.dsh, enterpriseId);
       return reply.send({ ok: deleted.ok, id: deleted.id });
     },
   );
@@ -385,6 +404,7 @@ export function registerSkillRoutes(
           result.obsoleteObjectKeys.map((key) => deps.storage.deleteObject(key).catch(() => undefined)),
         );
 
+        refreshDshSkills(deps.dsh, enterpriseId);
         return reply.code(201).send({
           skill: result.skill,
           importedFilesCount: result.importedFilesCount,

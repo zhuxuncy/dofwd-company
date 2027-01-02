@@ -7,6 +7,37 @@ export interface VideoShot {
   frames: number;
 }
 
+export interface VideoDirectorCharacter {
+  id: string;
+  name: string;
+  appearance: string;
+  shotSlots: string[];
+  referenceFileId?: string;
+  referenceName?: string;
+}
+
+export interface VideoShotFramePlan {
+  firstFrameFileId?: string;
+  firstFrameName?: string;
+  lastFrameFileId?: string;
+  lastFrameName?: string;
+  inheritPrevLastFrame?: boolean;
+}
+
+export interface VideoDirectorState {
+  characters: VideoDirectorCharacter[];
+  sharedFirstFrameFileId?: string;
+  sharedFirstFrameName?: string;
+  shotFrames: Record<string, VideoShotFramePlan>;
+}
+
+export interface VideoCanvasState {
+  nodes: Record<string, { x: number; y: number }>;
+  zoom?: number;
+  panX?: number;
+  panY?: number;
+}
+
 export interface VideoPlanData {
   planHash: string;
   script: string;
@@ -15,6 +46,9 @@ export interface VideoPlanData {
   fps: number;
   timelineVersion?: 1;
   shots: VideoShot[];
+  director?: VideoDirectorState;
+  canvas?: VideoCanvasState;
+  archived?: boolean;
 }
 
 export interface VideoDialogueMeta {
@@ -45,12 +79,39 @@ export interface VideoTimelineClip {
   shotId: string;
   inFrame: number;
   outFrame: number;
+  sourceVideo?: true;
+  keepAudio?: true;
+}
+
+export interface VideoOverlayKey {
+  frame: number;
+  x: number;
+  y: number;
+  size: number;
+}
+
+export interface VideoOverlayLayer {
+  slot: string;
+  sourceSlot: string;
+  track: number;
+  startFrame: number;
+  endFrame: number;
+  sourceFrame: number;
+  speed: number;
+  keys: VideoOverlayKey[];
+}
+
+export interface VideoTransition {
+  color: 'black' | 'white';
+  frames: number;
 }
 
 export interface VideoTimelineData {
   version: 1;
   fps: number;
   clips: VideoTimelineClip[];
+  layers?: VideoOverlayLayer[];
+  transition?: VideoTransition;
 }
 
 export interface VideoMixSettings {
@@ -139,6 +200,7 @@ export interface VideoProjectSummary {
   stage: string | null;
   outputWorkspaceItemId: string | null;
   previousProjectId: string | null;
+  archived?: boolean;
   updatedAt: string;
   createdAt: string;
 }

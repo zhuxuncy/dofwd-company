@@ -58,8 +58,10 @@ export function ConfirmationGateBar({
       {gates.map((gate) => {
         const isSecret = gate.actionType === 'secret_entry_modal';
         const isBaseline = gate.actionType === 'baseline_change_apply';
+        const isCapabilityPolicy = gate.actionType === 'capability_policy_apply';
         const isBusy = busyId === gate.id;
         const preview = gate.proposalPreview;
+        const capPreview = gate.capabilityProposalPreview;
         const diffOpen = expandedDiffIds[gate.id] ?? true;
         const l1Diffs = preview?.diffPreview?.l1FieldDiffs ?? [];
         const evOps = preview?.diffPreview?.evidenceOpSummaries ?? [];
@@ -78,15 +80,73 @@ export function ConfirmationGateBar({
           >
             <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <div className="row" style={{ gap: 6, minWidth: 0 }}>
-                {isSecret ? (
+                {isCapabilityPolicy && capPreview && (
+              <div
+                style={{
+                  marginTop: 8,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--wc-border)',
+                  background: 'var(--wc-bg)',
+                  fontSize: 12,
+                }}
+              >
+                <div className="row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <strong>{capPreview.diffPreview.capabilityName}</strong>
+                  <span className="muted" style={{ fontSize: 11 }}>
+                    v{capPreview.baseVersion} · R{capPreview.expectedRevision} → R{capPreview.expectedRevision + 1}
+                  </span>
+                </div>
+                <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>
+                  适用范围：{capPreview.diffPreview.scopeText}
+                </div>
+                {capPreview.diffPreview.items.length > 0 && (
+                  <div className="stack" style={{ gap: 4, marginTop: 6 }}>
+                    {capPreview.diffPreview.items.map((item) => (
+                      <div
+                        key={item.field}
+                        className="row"
+                        style={{
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '4px 6px',
+                          borderRadius: 6,
+                          background: 'color-mix(in srgb, var(--wc-border) 28%, transparent)',
+                        }}
+                      >
+                        <span>{item.label}</span>
+                        <span>
+                          <span className="muted">{item.currentValue}</span>
+                          {' → '}
+                          <strong>{item.proposedValue}</strong>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {capPreview.diffPreview.impactText && (
+                  <div className="secondary" style={{ fontSize: 11.5, marginTop: 6, lineHeight: 1.5 }}>
+                    影响说明：{capPreview.diffPreview.impactText}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {isSecret ? (
                   <KeyRound size={14} style={{ color: 'var(--wc-accent)', flex: 'none' }} />
                 ) : (
                   <ShieldAlert size={14} style={{ color: 'var(--status-warn)', flex: 'none' }} />
                 )}
                 <strong style={{ fontSize: 13 }}>{gate.title}</strong>
               </div>
-              <span className={`ui-badge ${isSecret ? 'badge-brand' : 'badge-danger'}`}>
-                {isSecret ? '安全弹窗录入' : isBaseline ? '产品资料变更确认' : '需要你确认'}
+              <span className={`ui-badge ${isSecret || isCapabilityPolicy ? 'badge-brand' : 'badge-danger'}`}>
+                {isSecret
+                  ? '安全弹窗录入'
+                  : isCapabilityPolicy
+                    ? '工作方式调整确认'
+                    : isBaseline
+                      ? '产品资料变更确认'
+                      : '需要你确认'}
               </span>
             </div>
 
@@ -222,6 +282,58 @@ export function ConfirmationGateBar({
               </div>
             )}
 
+            {isCapabilityPolicy && capPreview && (
+              <div
+                style={{
+                  marginTop: 8,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--wc-border)',
+                  background: 'var(--wc-bg)',
+                  fontSize: 12,
+                }}
+              >
+                <div className="row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <strong>{capPreview.diffPreview.capabilityName}</strong>
+                  <span className="muted" style={{ fontSize: 11 }}>
+                    v{capPreview.baseVersion} · R{capPreview.expectedRevision} → R{capPreview.expectedRevision + 1}
+                  </span>
+                </div>
+                <div className="muted" style={{ fontSize: 11.5, marginTop: 4 }}>
+                  适用范围：{capPreview.diffPreview.scopeText}
+                </div>
+                {capPreview.diffPreview.items.length > 0 && (
+                  <div className="stack" style={{ gap: 4, marginTop: 6 }}>
+                    {capPreview.diffPreview.items.map((item) => (
+                      <div
+                        key={item.field}
+                        className="row"
+                        style={{
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '4px 6px',
+                          borderRadius: 6,
+                          background: 'color-mix(in srgb, var(--wc-border) 28%, transparent)',
+                        }}
+                      >
+                        <span>{item.label}</span>
+                        <span>
+                          <span className="muted">{item.currentValue}</span>
+                          {' → '}
+                          <strong>{item.proposedValue}</strong>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {capPreview.diffPreview.impactText && (
+                  <div className="secondary" style={{ fontSize: 11.5, marginTop: 6, lineHeight: 1.5 }}>
+                    影响说明：{capPreview.diffPreview.impactText}
+                  </div>
+                )}
+              </div>
+            )}
+
             {isSecret ? (
               <div className="row" style={{ gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
                 <button
@@ -258,7 +370,13 @@ export function ConfirmationGateBar({
                     onClick={() => void submit(gate, 'confirm')}
                   >
                     <CheckCircle2 size={13} />{' '}
-                    {isBusy ? '执行中…' : isBaseline ? '确认并原子生效' : '确认执行'}
+                    {isBusy
+                      ? '执行中…'
+                      : isCapabilityPolicy
+                        ? '以后这样做'
+                        : isBaseline
+                          ? '确认并原子生效'
+                          : '确认执行'}
                   </button>
                   <button
                     type="button"

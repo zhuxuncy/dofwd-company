@@ -18,12 +18,24 @@ import { registerKnowledgeRoutes } from './routes/knowledge.js';
 import { registerMarketingStudioRoutes } from './routes/marketing-studio.js';
 import { registerMemberRoutes } from './routes/members.js';
 import { registerAdminModelRoutes, registerModelRoutes } from './routes/models.js';
+import { registerOperatingHubRoutes } from './routes/operating-hub.js';
+import {
+  advanceOperatingCycleAutoPilot,
+  launchCyclePlanning,
+  publishOperatingHubEvent,
+} from './services/operating-hub-runner.js';
+import { createOperatingCompanyBriefing } from '@dofwd-company/governance';
+import { operatingCycles, operatingGoals } from '@dofwd-company/db';
+import { and, eq } from 'drizzle-orm';
 import { registerOperationsRoutes } from './routes/operations.js';
-import { registerPetRoutes } from './routes/pet.js';
 import { registerProductAnalyticsRoutes } from './routes/product-analytics.js';
 import { registerProductDemoAccountRoutes } from './routes/product-demo-accounts.js';
 import { registerProjectRoutes } from './routes/projects.js';
 import { registerPublicLandingRoutes } from './routes/public-landing.js';
+import { registerCapabilityRoutes } from './routes/capabilities.js';
+import { registerDecisionRoutes } from './routes/decisions.js';
+import { registerInterventionRoutes } from './routes/interventions.js';
+import { registerPolicyRoutes } from './routes/policies.js';
 import { registerSkillRoutes } from './routes/skills.js';
 import { registerThreadRoutes } from './routes/threads.js';
 import { registerUsageRoutes } from './routes/usage.js';
@@ -67,7 +79,7 @@ export async function buildApp(deps: AppDeps) {
     { parseAs: 'buffer', bodyLimit: 3 * 1024 * 1024 },
     (_request, body, done) => done(null, body),
   );
-  // Raw binary upload parser for pet pack videos & images (REQ-054, capped at 15MB).
+  // Raw binary upload parser for media assets (capped at 15MB).
   app.addContentTypeParser(
     ['video/webm', 'video/mp4', 'image/png', 'image/jpeg', 'image/webp', 'image/gif'],
     { parseAs: 'buffer', bodyLimit: 15 * 1024 * 1024 },
@@ -137,7 +149,34 @@ export async function buildApp(deps: AppDeps) {
     chatEvents,
     gateway,
   });
-  registerSkillRoutes(app, { db: deps.dbHandle.db, redis: deps.redis, storage: deps.storage });
+  registerSkillRoutes(app, {
+    db: deps.dbHandle.db,
+    redis: deps.redis,
+    storage: deps.storage,
+    dsh: dshManager,
+  });
+  registerCapabilityRoutes(app, {
+    db: deps.dbHandle.db,
+    redis: deps.redis,
+    chatEvents,
+  });
+  registerPolicyRoutes(app, {
+    db: deps.dbHandle.db,
+    redis: deps.redis,
+    chatEvents,
+  });
+  registerDecisionRoutes(app, {
+    db: deps.dbHandle.db,
+    redis: deps.redis,
+    chatEvents,
+  });
+  registerInterventionRoutes(app, {
+    db: deps.dbHandle.db,
+    redis: deps.redis,
+    chatEvents,
+    dsh: dshManager,
+    gateway,
+  });
   registerControlRoutes(app, { db: deps.dbHandle.db, redis: deps.redis, companyEvents });
   registerEvidenceRoutes(app, { db: deps.dbHandle.db, redis: deps.redis, storage: deps.storage, companyEvents });
   registerKnowledgeRoutes(app, { db: deps.dbHandle.db, redis: deps.redis });
@@ -216,15 +255,72 @@ export async function buildApp(deps: AppDeps) {
     chatEvents,
     companyEvents,
   });
-  registerOperationsRoutes(app, { db: deps.dbHandle.db, redis: deps.redis, gateway });
-  registerPetRoutes(app, {
-    db: deps.dbHandle.db,
-    redis: deps.redis,
-    storage: deps.storage,
-    gateway,
-    sessionSecret: deps.sessionSecret,
-    companyEvents,
+  registerOperatingHubRoutes(app, { db: deps.dbHandle.db, redis: deps.redis, dsh: dshManager, chatEvents });
+
+  // REQ-069: Subscribe to Worker 15-min patrol wakeup events via Redis Pub/Sub.
+  const ohubWakeupSub = deps.redis.client.duplicate();
+  const ohubWakeupChannel = `${deps.redis.prefix}:operating-hub:wakeup`;
+  ohubWakeupSub.on('message', (_channel, rawMessage) => {
+    void (async () => {
+      try {
+        const w = JSON.parse(rawMessage) as {
+          enterpriseId?: string;
+          goalId?: string;
+          cycleId?: string;
+          nodeId?: string;
+          action?: 'advance' | 'start_next_cycle';
+        };
+        if (!w.enterpriseId || !w.goalId || !w.cycleId || !w.action) return;
+        const [goal] = await deps.dbHandle.db
+          .select({ createdByUserId: operatingGoals.createdByUserId })
+          .from(operatingGoals)
+          .where(and(eq(operatingGoals.id, w.goalId), eq(operatingGoals.enterpriseId, w.enterpriseId)));
+        const actorUserId = goal?.createdByUserId;
+        if (!actorUserId) return;
+
+        if (w.action === 'advance') {
+          await advanceOperatingCycleAutoPilot(
+            { db: deps.dbHandle.db, dsh: dshManager },
+            { enterpriseId: w.enterpriseId, goalId: w.goalId, cycleId: w.cycleId, userId: actorUserId },
+          );
+        } else if (w.action === 'start_next_cycle') {
+          await deps.dbHandle.db
+            .update(operatingCycles)
+            .set({ status: 'completed', endedAt: new Date(), updatedAt: new Date() })
+            .where(eq(operatingCycles.id, w.cycleId));
+          const started = await launchCyclePlanning(
+            { db: deps.dbHandle.db, dsh: dshManager },
+            { enterpriseId: w.enterpriseId, goalId: w.goalId, userId: actorUserId, forceNew: true, dispatchAi: true },
+          );
+          await createOperatingCompanyBriefing(deps.dbHandle.db, {
+            enterpriseId: w.enterpriseId,
+            goalId: w.goalId,
+            cycleId: started.cycle.id,
+            kind: 'cycle_auto_started',
+            authorRoleKey: 'role_a01',
+            severity: 'info',
+            title: `已自动启动第 ${started.cycle.cycleNo} 轮自主经营`,
+            summary: `上一轮正式复盘已完成且预算充足，总控正在依据最新真实数据编排第 ${started.cycle.cycleNo} 轮方案。`,
+            dedupeKey: `auto-cycle:${started.cycle.id}`,
+            notifyBoss: true,
+          });
+        }
+        publishOperatingHubEvent(chatEvents, w.enterpriseId, {
+          goalId: w.goalId,
+          cycleId: w.cycleId,
+          nodeId: w.nodeId ?? null,
+          reason: `worker_${w.action}`,
+        });
+      } catch {
+        // Keep wakeup listener resilient
+      }
+    })();
   });
+  void ohubWakeupSub.subscribe(ohubWakeupChannel).catch(() => undefined);
+  app.addHook('onClose', async () => {
+    await ohubWakeupSub.quit().catch(() => undefined);
+  });
+  registerOperationsRoutes(app, { db: deps.dbHandle.db, redis: deps.redis, gateway });
   registerPublicLandingRoutes(app, { db: deps.dbHandle.db, storage: deps.storage });
   registerAdminRoutes(app, {
     db: deps.dbHandle.db,

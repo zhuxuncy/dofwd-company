@@ -75,6 +75,10 @@ export async function updateVideoProjectMeta(
     title?: string;
     visibility?: 'private' | 'team';
     campaignId?: string | null;
+    sourceMode?: 'text' | 'library';
+    archived?: boolean;
+    director?: VideoProjectDetail['plan']['director'];
+    canvas?: VideoProjectDetail['plan']['canvas'];
     expectedRevision?: number;
   },
 ): Promise<VideoProjectDetail> {
@@ -235,6 +239,9 @@ export async function generateShotCandidateApi(
     prompt: string;
     providerId?: string;
     firstFrameFileId?: string;
+    lastFrameFileId?: string;
+    directorHint?: string;
+    autoAdopt?: boolean;
     durationSeconds?: number;
     submissionId?: string;
   },

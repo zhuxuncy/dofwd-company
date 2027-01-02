@@ -6,7 +6,8 @@ import {
   deriveModelCapabilities,
   dshProviderRouteFor,
   getModelReasoningProfile,
-  renderSkillMarkdown,
+  renderDshSkillMarkdown,
+  resolveDshSkillInvocationNames,
   wireProtocolForProvider,
   type AiRoleKey,
   type AiRoleSpec,
@@ -60,7 +61,10 @@ export interface CompanyDshModelEntry {
 
 export interface RoleSkillBundle {
   roleKey: AiRoleKey;
+  /** DSH-compatible kebab-case invocation name and directory name. */
   skillKey: string;
+  businessSkillKey?: string;
+  displayName?: string;
   files: Array<{ path: string; content: string }>;
 }
 
@@ -199,7 +203,7 @@ export function buildRolePersona(
     '- 公司的产品档案、已核实事实依据、公司资料库、团队经验库、推广活动、渠道数据、产品运营增长数据、协作任务以及「文件与草稿」，均存储在平台数据库中。请先调用 `company_grep_assets` 做跨资产关键词/安全正则 Grep 定位，再对长文档调用 `company_read_workspace_item(itemId, offsetChars, maxChars)` 分页精读，并按需配合 `company_get_product_profile`、`company_search_evidence`、`company_search_knowledge`、`company_search_memories`、`company_search_episodes`、`company_save_episode`、`company_get_analytics`、`company_get_product_analytics`、`company_save_workspace_item`、`company_create_campaign_draft`、`company_design_cards`、`company_generate_image`/`audio`/`video` 等工具，切勿臆测或一次倾倒全文，也勿因 `/home/dsh/workspace/` 为空误判缺少公司资料。',
     ...(spec.roleKey === 'role_a04'
       ? [
-          '- 【第 0 步必读 Skill】撰写任何渠道文案（小红书/知乎/公众号/短帖/脚本）或设计配图/卡片前，第一步必须先调用 `skill` 工具读取匹配的已启用技能（如 `content.xiaohongshu_note`、`content.humanize_polish`、`content.social_card_design`、`visual.cover_composition`），严格按 SOP 产出，严禁跳过技能凭感觉自由发挥。',
+          '- 【第 0 步必读能力包与 Skill（REQ-072 服务端单一入口）】本岗位已停用本地 `tool-skill`，请先调用 `company_list_capabilities` / `company_resolve_capability_plan` 确认当前渠道的能力包与工作方式（如候选标题数、是否需要制图前确认文案），再调用 `company_load_capability_skill` 按需读取匹配的已启用技能（如 `content.xiaohongshu_note`、`content.wechat_article`、`content.humanize_polish`、`content.social_card_design`、`visual.cover_composition`），严格按 SOP 产出。当用户在日常对话明确表达「以后都……」「长期按……」的习惯偏好时，调用 `company_propose_capability_policy` 生成差异提案，再调用 `company_request_human_confirmation(actionType="capability_policy_apply", payload={ proposalId, expectedSha256 })` 弹出确认卡。',
           '- 【合规红线内化，严禁免责声明腔泄漏】产品档案或定位简报里的边界（如「待补证」「当前账号可用而非全部可用」「非固定卖点」）是写作时避免夸大编造的隐形护栏，严禁把内部风控自白（如「⚠️ 两个边界」「这只是那一刻的界面，不是固定卖点」「具体以你账号实际显示为准」）原样贴进小红书或社媒正文。如确需提示适用范围，只用 1 句自然平实的人话带过；禁止按 UI 按钮和分类列表报菜名。',
           '- 品牌视觉包与外部图片：制作图文、封面或卡片前必须先调用 `company_get_brand_assets` 读取公司主/反白 Logo、品牌主色、默认主题、字体风格、精确色板 `visualPalette`、L3 品牌视觉规范 `brandGuides` 与产品截图库（含适用场景标签）。除非用户明确要求其他色系，否则所有生图提示词与卡片必须严格遵循 `visualPalette` 与 `brandGuides` 规定的画布/卡片/主色/文字层级与插画风格（浅色主题严禁退回深色黑底或霓虹光污染）。如果用户粘贴了 `http(s)://` 图片网址，必须先调用 `company_ingest_image_url` 拉取入库（严禁把原始网址写进 `company_generate_image` 的 `prompt` 中，否则模型会把网址画成文字）。',
           '- 【自主体验产品优先】撰写产品功能介绍或小红书种草前，先调用 `company_list_product_accounts` 查询是否已配置专用产品体验账号；若已配置，调用 `company_explore_product` 登录目标 Web 页面并实际点击分类/卡片/子页摸清真实功能与使用方法。过程观察截图（`explore-*.png`）仅用于内部理解产品，严禁直接贴成小红书成品配图。',
@@ -443,7 +447,7 @@ function renderCoordinatorPresetLines(
       '            inject: [tools, credentials]',
       '            config:',
       "              mode: 'company-mcp'",
-      "              catalogVersion: '8'",
+      "              catalogVersion: '11'",
       `              mcpUrl: ${yamlStr(input.mcpUrl)}`,
       `              roleKey: ${yamlStr(COORDINATOR_ROLE_KEY)}`,
     );
@@ -475,13 +479,18 @@ function renderRolePresetLines(
     `              prefix: ${yamlStr(buildRolePersona(spec, input.productProfileSummary, input.coreMemoriesByRole?.[spec.roleKey], input.recentGroupEpisodes))}`,
     '          - id: time-context',
     "            name: '@deepseek-ai/dsh-time-context'",
-    '          - id: skill-filesystem',
-    "            name: '@deepseek-ai/dsh-skill-filesystem'",
-    '            config:',
-    '              includeDefaultRoots: false',
-    `              customSkillDirs: [${yamlStr(`/home/dsh/.dsh/dofwd-role-skills/${spec.roleKey}/skills`)}]`,
-    '          - id: tool-skill',
-    "            name: '@deepseek-ai/dsh-tool-skill'",
+    // REQ-072: role_a04 reads skills exclusively via Company MCP so revocation & run logging cannot be bypassed.
+    ...(spec.roleKey === 'role_a04'
+      ? []
+      : [
+          '          - id: skill-filesystem',
+          "            name: '@deepseek-ai/dsh-skill-filesystem'",
+          '            config:',
+          '              includeDefaultRoots: false',
+          `              customSkillDirs: [${yamlStr(`/home/dsh/.dsh/dofwd-role-skills/${spec.roleKey}/skills`)}]`,
+          '          - id: tool-skill',
+          "            name: '@deepseek-ai/dsh-tool-skill'",
+        ]),
     '          - id: tool-fs',
     "            name: '@deepseek-ai/dsh-tool-fs'",
     '            config:',
@@ -549,7 +558,7 @@ function renderRolePresetLines(
       '            inject: [tools, credentials]',
       '            config:',
       "              mode: 'company-mcp'",
-      "              catalogVersion: '8'",
+      "              catalogVersion: '11'",
       `              mcpUrl: ${yamlStr(input.mcpUrl)}`,
       `              roleKey: ${yamlStr(spec.roleKey)}`,
     );
@@ -711,7 +720,7 @@ function isAllowedSkillTextPath(relPath: string): boolean {
 
 /**
  * Collects all enabled official & custom Skills (`SKILL.md`, `references/`, `templates/`)
- * for all 5 standard AI roles. Untrusted `scripts/` and binary files are strictly excluded.
+ * for all AI roles. Untrusted `scripts/` and binary files are strictly excluded.
  */
 export async function collectCompanyRoleSkillBundles(
   db: AppDatabase,
@@ -741,9 +750,19 @@ export async function collectCompanyRoleSkillBundles(
       assetsBySkill.set(asset.skillKey, list);
     }
 
-    for (const skill of activeSkills) {
-      const safeKey = skill.skillKey.replace(/[^a-zA-Z0-9._-]/g, '-').toLowerCase();
-      const skillMd = renderSkillMarkdown({
+    const resolvedSkills = resolveDshSkillInvocationNames(activeSkills);
+    for (const { item: skill, dshName, baseSlug, collision } of resolvedSkills) {
+      if (collision) {
+        console.warn('[dsh:skills] invocation name collision resolved', {
+          enterpriseId,
+          roleKey,
+          businessSkillKey: skill.skillKey,
+          baseSlug,
+          resolvedDshName: dshName,
+        });
+      }
+      const skillMd = renderDshSkillMarkdown({
+        dshName,
         name: skill.name,
         skillKey: skill.skillKey,
         roleKey: skill.roleKey,
@@ -756,7 +775,9 @@ export async function collectCompanyRoleSkillBundles(
       });
       bundles.push({
         roleKey,
-        skillKey: safeKey,
+        skillKey: dshName,
+        businessSkillKey: skill.skillKey,
+        displayName: skill.name,
         files: [
           { path: 'SKILL.md', content: skillMd },
           ...(assetsBySkill.get(skill.skillKey) ?? []),

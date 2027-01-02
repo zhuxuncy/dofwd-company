@@ -22,7 +22,7 @@ import {
 } from '../../api/client';
 import { DashboardSkeleton } from '../../components/AppLoading';
 import { AppPagination, useClientPagination } from '../../components/AppPagination';
-import { AppSelect } from '../../components/AppSelect';
+import { AppCheckbox, AppSelect } from '../../components/form';
 import { useToast } from '../../components/ToastProvider';
 import {
   PricingWatchSection,
@@ -1309,15 +1309,21 @@ export function AdminUsagePage() {
                 <input className="ui-input mono" type="number" step="0.01" min="0" placeholder="留空不限" value={budgetModal.usdCap} onChange={(e) => setBudgetModal({ ...budgetModal, usdCap: e.target.value })} />
               </label>
             </div>
-            <label className="row" style={{ gap: 8, fontSize: 'var(--text-caption)' }}>
-              <input type="checkbox" checked={budgetModal.blockOnCap} onChange={(e) => setBudgetModal({ ...budgetModal, blockOnCap: e.target.checked })} />
-              达到硬上限时拦截新平台模型调用（返回 429）
-            </label>
+            <AppCheckbox
+              size="sm"
+              checked={budgetModal.blockOnCap}
+              onChange={(checked) => setBudgetModal({ ...budgetModal, blockOnCap: checked })}
+              label="达到硬上限时拦截新平台模型调用（返回 429）"
+              style={{ fontSize: 'var(--text-caption)' }}
+            />
             {budgetModal.scopeType === 'platform_user' && (
-              <label className="row" style={{ gap: 8, fontSize: 'var(--text-caption)', color: 'var(--status-danger)' }}>
-                <input type="checkbox" checked={budgetModal.platformModelDisabled} onChange={(e) => setBudgetModal({ ...budgetModal, platformModelDisabled: e.target.checked })} />
-                停用该用户的平台模型使用权（不影响个人自带 Key）
-              </label>
+              <AppCheckbox
+                size="sm"
+                checked={budgetModal.platformModelDisabled}
+                onChange={(checked) => setBudgetModal({ ...budgetModal, platformModelDisabled: checked })}
+                label="停用该用户的平台模型使用权（不影响个人自带 Key）"
+                style={{ fontSize: 'var(--text-caption)', color: 'var(--status-danger)' }}
+              />
             )}
             <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
               <button type="button" className="ui-btn ui-btn-sm ui-btn-ghost" onClick={() => setBudgetModal(null)}>取消</button>

@@ -8,7 +8,6 @@ import './styles/hub.css';
 import './styles/models.css';
 import './styles/studio.css';
 import './styles/workspace-chat.css';
-import './styles/pet.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

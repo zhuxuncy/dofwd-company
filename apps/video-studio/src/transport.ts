@@ -8,6 +8,9 @@ import { mediaDemuxer, supportsMedia } from "./artifacts.ts";
 import { check, inspectScript } from "./contract.ts";
 import { checkOriginalSound, checkMusic, checkDialogueLength } from "./encoder.ts";
 import type { ProductionQueue } from "./queue.ts";
+import { inspectMovies } from "./source-video.ts";
+import { bindLayers } from "./video-layers.ts";
+import type { Shot } from "./director.ts";
 import { applyTimeline, dialogueSources, isDialogueKey } from "./timeline.ts";
 
 type Job = ReturnType<ProductionQueue["read"]>;
@@ -67,18 +70,26 @@ export async function verifyFiles(queue: ProductionQueue, job: Job, body: Record
   const selected = uploadedFiles(folder, job.total, edited ? body.sources : body.files);
   if (selected.music) check(edited,400,"背景音乐需要混音时间线。");
   if (!edited) check(!Object.keys(selected).some(isDialogueKey),400,"对白需要提交时间线。");
-  if (!edited && !selected.audio) return { materials: selected };
 
   const { plan } = await inspectScript({ ...job.input, planHash: job.planHash }, "render");
   const cut = edited ? applyTimeline(plan, body.timeline) : undefined;
-  for (const line of dialogueSources(cut?.plan??plan,cut?.timeline,selected)) {
-    await checkDialogueLength({root:queue.root,temp:folder,signal},line);
+  const current = cut?.plan ?? plan;
+  const work = { root: queue.root, temp: folder, signal };
+  const lines = dialogueSources(current, cut?.timeline, selected);
+  const picture = (shot: Shot) => {
+    const path = selected[shot.id];
+    return path ? { path, demuxer: mediaDemuxer(path, shot.id), sha256: path.slice(0, 64) } : undefined;
+  };
+  bindLayers(current, cut?.timeline.layers, picture);
+  await inspectMovies(work, current, picture);
+  for (const line of lines) {
+    await checkDialogueLength(work, line);
   }
-  if (selected.music) await checkMusic({root:queue.root,temp:folder,signal},
-    {path:selected.music,demuxer:mediaDemuxer(selected.music,"music")},cut?.plan.frames??plan.frames,cut?.timeline.mix);
+  if (selected.music) await checkMusic(work,
+    {path:selected.music,demuxer:mediaDemuxer(selected.music,"music")},current.frames,cut?.timeline.mix);
   if (selected.audio) {
     // Only the verified digest and extension enter ffprobe. Check again on the render snapshot.
-    await checkOriginalSound({ root: queue.root, temp: folder, signal }, cut?.plan.frames ?? plan.frames,
+    await checkOriginalSound(work, current.frames,
       { path: selected.audio, demuxer: mediaDemuxer(selected.audio, "audio") });
   }
   return { materials: selected, timeline: cut?.timeline };

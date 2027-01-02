@@ -1,6 +1,7 @@
-import { Check, Download, Mic, Subtitles, UserCheck } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Check, ChevronDown, ChevronRight, Download, Mic, Play, Square, Subtitles, Trash2, UserCheck } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { AppSelect } from '../../../components/AppSelect';
+import { AppCheckbox } from '../../../components/form/AppCheckbox';
 import { useToast } from '../../../components/ToastProvider';
 import {
   editVideoWorkbench,
@@ -34,12 +35,20 @@ export function NarrationAndSubtitlesPanel({
   const [speaker, setSpeaker] = useState('旁白');
   const [text, setText] = useState(project.plan.shots[0]?.text ?? '');
   const [estimateText, setEstimateText] = useState('');
+  const [paidConfirmed, setPaidConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  // Collapsed-by-default dialogue accordion + inline quick preview audio
+  const [expandedDialogueKey, setExpandedDialogueKey] = useState<string | null>(null);
+  const [playingKey, setPlayingKey] = useState<string | null>(null);
+  const [offsetDrafts, setOffsetDrafts] = useState<Record<string, number>>({});
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
 
   // Batch dubbing lines
   const [batchLines, setBatchLines] = useState<Array<{ slot: string; speaker: string; text: string }>>(
     project.plan.shots.map((s) => ({ slot: s.slot, speaker: '旁白', text: s.text })),
   );
+  const [batchConfirmed, setBatchConfirmed] = useState(false);
 
   // Subtitle controls
   const subs = project.audioSettings?.subtitles;
@@ -59,8 +68,31 @@ export function NarrationAndSubtitlesPanel({
       .catch(() => undefined);
   }, [enterpriseId]);
 
+  useEffect(() => {
+    return () => {
+      previewAudioRef.current?.pause();
+    };
+  }, []);
+
   const activeModel = models.find((m) => m.id === selectedModelId);
+  const isPaidModel = Boolean(activeModel && !activeModel.isLocalFree);
   const dialogueFiles = project.files.filter((f) => Boolean(f.dialogue));
+  const fps = project.plan.fps || 24;
+
+  function toggleInlinePlay(key: string, url: string) {
+    if (playingKey === key && previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      setPlayingKey(null);
+      return;
+    }
+    previewAudioRef.current?.pause();
+    const audio = new Audio(url);
+    previewAudioRef.current = audio;
+    audio.onended = () => setPlayingKey(null);
+    audio.onerror = () => setPlayingKey(null);
+    setPlayingKey(key);
+    void audio.play().catch(() => setPlayingKey(null));
+  }
 
   async function runEstimate() {
     try {
@@ -82,6 +114,10 @@ export function NarrationAndSubtitlesPanel({
   async function runSynthesize() {
     if (!text.trim()) {
       notify('请填写配音台词', 'error');
+      return;
+    }
+    if (isPaidModel && !paidConfirmed) {
+      notify('云端付费配音请先勾选费用确认框', 'error');
       return;
     }
     setBusy(true);
@@ -110,6 +146,10 @@ export function NarrationAndSubtitlesPanel({
   }
 
   async function runBatchDubbing() {
+    if (isPaidModel && !batchConfirmed) {
+      notify('批量云端付费配音请先勾选费用确认框', 'error');
+      return;
+    }
     setBusy(true);
     let latest = project;
     try {
@@ -132,6 +172,41 @@ export function NarrationAndSubtitlesPanel({
       notify('批量配音已完成并同步至时间线', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : '批量配音中断，已保留成功录音', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveDialogueOffset(fileSlot: string, shotSlot: string, offsetSec: number) {
+    setBusy(true);
+    try {
+      const res = await editVideoWorkbench(enterpriseId, project.id, {
+        expectedRevision: project.revision,
+        patch: {
+          dialogue: [{ slot: shotSlot, key: fileSlot, offsetSeconds: Math.max(0, offsetSec) }],
+        },
+      });
+      onProjectChange(res.project);
+      notify('已更新对白起点位置', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '调整起点失败', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeDialogue(fileSlot: string, shotSlot: string) {
+    setBusy(true);
+    try {
+      const res = await editVideoWorkbench(enterpriseId, project.id, {
+        expectedRevision: project.revision,
+        patch: { dialogue: [{ slot: shotSlot, key: fileSlot, remove: true }] },
+      });
+      onProjectChange(res.project);
+      if (expandedDialogueKey === fileSlot) setExpandedDialogueKey(null);
+      notify('已移除该条对白', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '移除对白失败', 'error');
     } finally {
       setBusy(false);
     }
@@ -174,7 +249,9 @@ export function NarrationAndSubtitlesPanel({
       {/* Single / Full Narration Synthesis */}
       <div className="vs-card">
         <div className="row between wrap" style={{ gap: 6 }}>
-          <strong style={{ fontSize: 13 }}><Mic size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> AI 配音（本机免费 Tingting + 云端多厂商）</strong>
+          <strong style={{ fontSize: 13 }}>
+            <Mic size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> AI 配音（本机免费 + 云端多厂商）
+          </strong>
           <div style={{ width: 130 }}>
             <AppSelect
               size="sm"
@@ -201,6 +278,7 @@ export function NarrationAndSubtitlesPanel({
                 const m = models.find((x) => x.id === v);
                 if (m?.voices[0]) setSelectedVoiceId(m.voices[0].id);
                 setEstimateText('');
+                setPaidConfirmed(false);
               }}
               options={
                 models.length > 0
@@ -236,7 +314,11 @@ export function NarrationAndSubtitlesPanel({
                 size="sm"
                 aria-label="目标镜头"
                 value={targetSlot}
-                onChange={setTargetSlot}
+                onChange={(v) => {
+                  setTargetSlot(v);
+                  const found = project.plan.shots.find((s) => s.slot === v);
+                  if (found) setText(found.text);
+                }}
                 options={project.plan.shots.map((s) => ({ value: s.slot, label: s.slot }))}
               />
             </div>
@@ -251,7 +333,15 @@ export function NarrationAndSubtitlesPanel({
           <div className="vs-field-row">
             <div className="vs-field">
               <label>语速倍速（0.5–2.0）</label>
-              <input className="ui-input" type="number" step={0.1} min={0.5} max={2} value={speed} onChange={(e) => setSpeed(Number(e.target.value))} />
+              <input
+                className="ui-input"
+                type="number"
+                step={0.1}
+                min={0.5}
+                max={2}
+                value={speed}
+                onChange={(e) => setSpeed(Number(e.target.value))}
+              />
             </div>
             <div className="vs-field">
               <label>情绪</label>
@@ -281,56 +371,144 @@ export function NarrationAndSubtitlesPanel({
 
         {estimateText && <div className="secondary" style={{ fontSize: 12 }}>{estimateText}</div>}
 
+        {isPaidModel && (
+          <AppCheckbox
+            size="sm"
+            checked={paidConfirmed}
+            onChange={setPaidConfirmed}
+            label="我已核对云端语音模型计费范围，确认发起合成"
+          />
+        )}
+
         <div className="row wrap" style={{ gap: 6, justifyContent: 'flex-end' }}>
           <button type="button" className="ui-btn ui-btn-sm" disabled={busy} onClick={() => void runEstimate()}>
             先询价核对
           </button>
-          <button type="button" className="ui-btn ui-btn-sm ui-btn-primary" disabled={busy} onClick={() => void runSynthesize()}>
-            <Mic size={12} /> {busy ? '合成中…' : activeModel?.isLocalFree ? '免费合成并采用' : '确认费用并合成'}
+          <button
+            type="button"
+            className="ui-btn ui-btn-sm ui-btn-primary"
+            disabled={busy || (isPaidModel && !paidConfirmed)}
+            onClick={() => void runSynthesize()}
+          >
+            <Mic size={12} /> {busy ? '合成中…' : !isPaidModel ? '免费合成并采用' : '确认费用并合成'}
           </button>
         </div>
       </div>
 
-      {/* Role Voices & Dialogue List */}
+      {/* Collapsed-by-default Dialogue Lines */}
       {dialogueFiles.length > 0 && (
         <div className="vs-card">
-          <strong style={{ fontSize: 13 }}><UserCheck size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> 已保存对白与角色音色（{dialogueFiles.length} 条）</strong>
-          <div className="stack" style={{ gap: 8 }}>
+          <div className="row between wrap" style={{ gap: 6 }}>
+            <strong style={{ fontSize: 13 }}>
+              <UserCheck size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> 已保存对白（{dialogueFiles.length} 条 · 点击展开精调）
+            </strong>
+          </div>
+          <div className="stack" style={{ gap: 6 }}>
             {dialogueFiles.map((f) => {
+              const dlg = f.dialogue!;
               const transcript = project.transcripts[f.slot];
-              const isCast = project.cast.some((c) => c.speaker === f.dialogue?.speaker);
+              const isCast = project.cast.some((c) => c.speaker === dlg.speaker);
+              const isExpanded = expandedDialogueKey === f.slot;
+              const isPlaying = playingKey === f.slot;
+              const mediaUrl = videoMediaFileUrl(enterpriseId, f.fileId);
+              const offsetSec = Number(((dlg.offsetFrames || 0) / fps).toFixed(2));
+              const draftOffset = offsetDrafts[f.slot] ?? offsetSec;
+
               return (
-                <div key={f.slot} className="vs-card vs-card-muted" style={{ gap: 6, padding: 8 }}>
-                  <div className="row between wrap" style={{ gap: 6 }}>
-                    <span style={{ fontSize: 12, fontWeight: 600 }}>
-                      {f.dialogue?.slot} · {f.dialogue?.speaker || '角色'}（{f.dialogue?.durationSeconds}s）
-                    </span>
-                    <div className="row wrap" style={{ gap: 4 }}>
-                      {f.dialogue?.speaker && (
-                        <button
-                          type="button"
-                          className="ui-btn ui-btn-sm ui-btn-ghost"
-                          disabled={busy}
-                          onClick={() => void bindSpeakerVoice(f.slot, f.dialogue!.speaker!)}
-                        >
-                          {isCast ? <><Check size={11} /> 已固定音色</> : '固定角色音色'}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="ui-btn ui-btn-sm ui-btn-ghost"
-                        disabled={busy}
-                        onClick={() => void runTranscribe(f.slot)}
-                      >
-                        识别词时码
-                      </button>
-                    </div>
+                <div key={f.slot} className={`vs-dlg-row ${isExpanded ? 'is-expanded' : ''}`}>
+                  <div className="vs-dlg-summary">
+                    <button
+                      type="button"
+                      className="vs-dlg-toggle"
+                      onClick={() => setExpandedDialogueKey(isExpanded ? null : f.slot)}
+                    >
+                      {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                      <span className="vs-slot-pill">{dlg.slot}</span>
+                      <span className="vs-dlg-speaker">{dlg.speaker || '旁白'}</span>
+                      <span className="vs-dlg-text-preview">{dlg.text}</span>
+                      <span className="vs-shot-timing">
+                        +{offsetSec}s · {dlg.durationSeconds}s
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="wc-icon-toggle"
+                      title={isPlaying ? '停止试听' : '试听本句'}
+                      aria-label={isPlaying ? '停止试听' : '试听本句'}
+                      onClick={() => toggleInlinePlay(f.slot, mediaUrl)}
+                    >
+                      {isPlaying ? <Square size={12} /> : <Play size={12} />}
+                    </button>
                   </div>
-                  <div style={{ fontSize: 12 }}>{f.dialogue?.text}</div>
-                  <audio controls src={videoMediaFileUrl(enterpriseId, f.fileId)} style={{ width: '100%', height: 30 }} />
-                  {transcript && (
-                    <div className="secondary" style={{ fontSize: 11.5 }}>
-                      已识别 {transcript.words.length} 个词时码：{transcript.text}
+
+                  {isExpanded && (
+                    <div className="vs-dlg-detail">
+                      <div style={{ fontSize: 12.5, lineHeight: 1.5 }}>{dlg.text}</div>
+                      <audio controls src={mediaUrl} style={{ width: '100%', height: 32 }} />
+                      <div className="row between wrap" style={{ gap: 8 }}>
+                        <div className="row wrap" style={{ gap: 6 }}>
+                          <span className="secondary" style={{ fontSize: 11.5 }}>镜内起点 (s)</span>
+                          <input
+                            className="ui-input"
+                            type="number"
+                            step={0.1}
+                            min={0}
+                            style={{ width: 78 }}
+                            value={draftOffset}
+                            onChange={(e) =>
+                              setOffsetDrafts((prev) => ({ ...prev, [f.slot]: Number(e.target.value) }))
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="ui-btn ui-btn-sm"
+                            disabled={busy}
+                            onClick={() => void saveDialogueOffset(f.slot, dlg.slot, draftOffset)}
+                          >
+                            保存起点
+                          </button>
+                        </div>
+
+                        <div className="row wrap" style={{ gap: 4 }}>
+                          {dlg.speaker && (
+                            <button
+                              type="button"
+                              className="ui-btn ui-btn-sm ui-btn-ghost"
+                              disabled={busy}
+                              onClick={() => void bindSpeakerVoice(f.slot, dlg.speaker!)}
+                            >
+                              {isCast ? (
+                                <>
+                                  <Check size={11} /> 已固定音色
+                                </>
+                              ) : (
+                                '固定角色音色'
+                              )}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="ui-btn ui-btn-sm ui-btn-ghost"
+                            disabled={busy}
+                            onClick={() => void runTranscribe(f.slot)}
+                          >
+                            识别词时码
+                          </button>
+                          <button
+                            type="button"
+                            className="ui-btn ui-btn-sm ui-btn-ghost"
+                            disabled={busy}
+                            onClick={() => void removeDialogue(f.slot, dlg.slot)}
+                          >
+                            <Trash2 size={12} /> 移除
+                          </button>
+                        </div>
+                      </div>
+                      {transcript && (
+                        <div className="secondary" style={{ fontSize: 11.5 }}>
+                          已识别 {transcript.words.length} 个词时码：{transcript.text}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -371,8 +549,21 @@ export function NarrationAndSubtitlesPanel({
               />
             </div>
           ))}
-          <button type="button" className="ui-btn ui-btn-sm" disabled={busy} onClick={() => void runBatchDubbing()}>
-            一键批量合成并采用
+          {isPaidModel && (
+            <AppCheckbox
+              size="sm"
+              checked={batchConfirmed}
+              onChange={setBatchConfirmed}
+              label={`确认使用云端收费模型批量合成 ${batchLines.filter((l) => l.text.trim()).length} 句对白`}
+            />
+          )}
+          <button
+            type="button"
+            className="ui-btn ui-btn-sm ui-btn-primary"
+            disabled={busy || (isPaidModel && !batchConfirmed)}
+            onClick={() => void runBatchDubbing()}
+          >
+            {isPaidModel ? '确认费用并批量合成' : '一键免费批量合成并采用'}
           </button>
         </div>
       </details>
@@ -380,7 +571,9 @@ export function NarrationAndSubtitlesPanel({
       {/* Subtitles & Style */}
       <div className="vs-card">
         <div className="row between wrap" style={{ gap: 6 }}>
-          <strong style={{ fontSize: 13 }}><Subtitles size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> 自动字幕与样式</strong>
+          <strong style={{ fontSize: 13 }}>
+            <Subtitles size={13} style={{ display: 'inline', verticalAlign: '-2px' }} /> 自动字幕与样式
+          </strong>
           <a href={videoSubtitleDownloadUrl(enterpriseId, project.id)} className="ui-btn ui-btn-sm">
             <Download size={12} /> 导出 SRT
           </a>

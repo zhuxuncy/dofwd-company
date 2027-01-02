@@ -8,6 +8,7 @@ import { and, desc, eq } from 'drizzle-orm';
 
 export const CONFIRMATION_ACTION_TYPES = [
   'baseline_change_apply',
+  'capability_policy_apply',
   'campaign_approve',
   'campaign_reject',
   'campaign_publish',
@@ -45,21 +46,25 @@ export function validateConfirmationGatePayload(
     );
   }
 
-  if (actionType === 'baseline_change_apply') {
+  if (actionType === 'baseline_change_apply' || actionType === 'capability_policy_apply') {
     const proposalId = typeof payload.proposalId === 'string' ? payload.proposalId.trim() : '';
     const expectedSha256 =
       typeof payload.expectedSha256 === 'string' ? payload.expectedSha256.trim().toLowerCase() : '';
+    const hintTool =
+      actionType === 'capability_policy_apply'
+        ? 'company_propose_capability_policy'
+        : 'company_create_baseline_proposal';
     if (!UUID_REGEX.test(proposalId)) {
       throw new DomainError(
         'VALIDATION_ERROR',
-        'baseline_change_apply 的 payload.proposalId 必须是有效 UUID（请先调用 company_create_baseline_proposal 获取）',
+        `${actionType} 的 payload.proposalId 必须是有效 UUID（请先调用 ${hintTool} 获取）`,
         { operation: 'confirmation_gate.validate_payload', field: 'payload.proposalId' },
       );
     }
     if (!SHA256_HEX_REGEX.test(expectedSha256)) {
       throw new DomainError(
         'VALIDATION_ERROR',
-        'baseline_change_apply 的 payload.expectedSha256 必须是 64 位 SHA-256 十六进制摘要（来自提案返回的 contentSha256）',
+        `${actionType} 的 payload.expectedSha256 必须是 64 位 SHA-256 十六进制摘要（来自提案返回的 contentSha256）`,
         { operation: 'confirmation_gate.validate_payload', field: 'payload.expectedSha256' },
       );
     }

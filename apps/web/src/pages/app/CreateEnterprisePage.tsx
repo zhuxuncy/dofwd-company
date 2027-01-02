@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { apiRequest, apiUploadBinary } from '../../api/client';
 import { COMPANY_COVER_MAP, CompanyEmblem } from '../../components/BrandMarks';
+import { AppCheckbox } from '../../components/form';
 import { useToast } from '../../components/ToastProvider';
 import { generateCompanySlug, TEMPLATE_INFO } from '../../lib/roleCatalog';
 
@@ -251,10 +252,9 @@ export function CreateEnterprisePage({
 
           <div className="grid-2">
             <label className="create-check-card">
-              <input
-                type="checkbox"
+              <AppCheckbox
                 checked={autoActivateTeam}
-                onChange={(e) => setAutoActivateTeam(e.target.checked)}
+                onChange={setAutoActivateTeam}
               />
               <div className="stack" style={{ gap: 2 }}>
                 <strong style={{ fontSize: 'var(--text-support)' }}>创办后立即启用标配 AI 员工团队（推荐）</strong>
@@ -265,10 +265,9 @@ export function CreateEnterprisePage({
             </label>
 
             <label className="create-check-card">
-              <input
-                type="checkbox"
+              <AppCheckbox
                 checked={loadAirumoPreset}
-                onChange={(e) => setLoadAirumoPreset(e.target.checked)}
+                onChange={setLoadAirumoPreset}
               />
               <div className="stack" style={{ gap: 2 }}>
                 <strong style={{ fontSize: 'var(--text-support)' }}>载入 AIRumo 标杆产品档案（airumo.cn/zh/）</strong>

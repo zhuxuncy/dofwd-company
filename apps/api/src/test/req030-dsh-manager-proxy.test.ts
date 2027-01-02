@@ -311,7 +311,12 @@ test('REQ-030 Phase 2: company DSH config renderer, write-runtime guards, single
     assert.ok(tokenMatch?.[1], 'credentials file must contain short-lived company token');
     const companyTokenA = tokenMatch[1]!;
     assert.ok(existsSync(join(homeA, '.dsh/dofwd-managed.patch.yml')));
-    assert.ok(existsSync(join(homeA, '.dsh/dofwd-role-skills/role_a07/skills/positioning.goal_breakdown/SKILL.md')));
+    const a07SkillPath = join(homeA, '.dsh/dofwd-role-skills/role_a07/skills/positioning-goal-breakdown/SKILL.md');
+    assert.ok(existsSync(a07SkillPath), 'expected normalized kebab-case DSH skill directory');
+    const a07SkillContent = readFileSync(a07SkillPath, 'utf8');
+    assert.match(a07SkillContent, /^name:\s*positioning-goal-breakdown$/m);
+    assert.match(a07SkillContent, /^skill_key:\s*positioning\.goal_breakdown$/m);
+    assert.match(a07SkillContent, /^description:\s*.+$/m);
 
     // Persist a marker file in Company A's volume to verify stop/wake preserves volume
     const volumeMarker = join(homeA, 'workspace/persist-check.txt');

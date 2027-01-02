@@ -4,6 +4,7 @@ import {
   advanceCampaignCreationStage,
   adjustLedgerLateReceipt,
   applyBaselineProposalAtomic,
+  applyCapabilityPolicyProposalAtomic,
   approveExperienceMemory,
   backfillCampaignPublishUrl,
   bulkDeleteTaskThreads,
@@ -11,16 +12,19 @@ import {
   deleteTaskThread,
   evaluateCampaignEditAuthority,
   evaluateHumanReviewAuthority,
+  evaluateOperatingHubWatches,
   finalizeConfirmationGate,
   getBaselineProposalById,
   getConfirmationGateById,
   getTaskThreadById,
   listBaselineProposalsByIds,
+  listCapabilityProposalsByIds,
   listTaskThreads,
   listThreadConfirmationGates,
   postOriginalLedgerEntry,
   publishCampaignAction,
   rejectBaselineProposal,
+  rejectCapabilityPolicyProposal,
   revokeEvidenceItemWithCascade,
   revokeExperienceMemory,
   submitCampaignRevision,
@@ -135,27 +139,52 @@ async function buildThreadArtifacts(
   const proposalIds = rawPendingConfirmations
     .filter((g) => g.actionType === 'baseline_change_apply' && typeof g.payload.proposalId === 'string')
     .map((g) => String(g.payload.proposalId));
-  const proposalsMap =
+  const capProposalIds = rawPendingConfirmations
+    .filter((g) => g.actionType === 'capability_policy_apply' && typeof g.payload.proposalId === 'string')
+    .map((g) => String(g.payload.proposalId));
+  const [proposalsMap, capProposalsMap] = await Promise.all([
     proposalIds.length > 0
-      ? await listBaselineProposalsByIds(deps.db, enterpriseId, proposalIds)
-      : new Map();
+      ? listBaselineProposalsByIds(deps.db, enterpriseId, proposalIds)
+      : Promise.resolve(new Map()),
+    capProposalIds.length > 0
+      ? listCapabilityProposalsByIds(deps.db, enterpriseId, capProposalIds)
+      : Promise.resolve(new Map()),
+  ]);
   const pendingConfirmations = rawPendingConfirmations.map((g) => {
-    if (g.actionType !== 'baseline_change_apply' || typeof g.payload.proposalId !== 'string') {
-      return g;
+    if (g.actionType === 'baseline_change_apply' && typeof g.payload.proposalId === 'string') {
+      const proposal = proposalsMap.get(String(g.payload.proposalId));
+      if (!proposal) return g;
+      return {
+        ...g,
+        proposalPreview: {
+          proposalId: proposal.id,
+          title: proposal.title,
+          rationale: proposal.rationale,
+          status: proposal.status,
+          contentSha256: proposal.contentSha256,
+          diffPreview: proposal.diffPreview,
+        },
+      };
     }
-    const proposal = proposalsMap.get(String(g.payload.proposalId));
-    if (!proposal) return g;
-    return {
-      ...g,
-      proposalPreview: {
-        proposalId: proposal.id,
-        title: proposal.title,
-        rationale: proposal.rationale,
-        status: proposal.status,
-        contentSha256: proposal.contentSha256,
-        diffPreview: proposal.diffPreview,
-      },
-    };
+    if (g.actionType === 'capability_policy_apply' && typeof g.payload.proposalId === 'string') {
+      const capProposal = capProposalsMap.get(String(g.payload.proposalId));
+      if (!capProposal) return g;
+      return {
+        ...g,
+        capabilityProposalPreview: {
+          proposalId: capProposal.id,
+          capabilityId: capProposal.capabilityId,
+          baseVersion: capProposal.baseVersion,
+          expectedRevision: capProposal.expectedRevision,
+          title: capProposal.title,
+          rationale: capProposal.rationale,
+          status: capProposal.status,
+          contentSha256: capProposal.contentSha256,
+          diffPreview: capProposal.diffPreview,
+        },
+      };
+    }
+    return g;
   });
 
   return {
@@ -502,6 +531,9 @@ export function registerThreadRoutes(
           ? `已标记「${camp.title}」为已发布（未填外链）`
           : `已回填「${camp.title}」发布链接：${input.publishedUrl ?? ''}`;
         await deps.chatEvents.publish(enterpriseId, 'task.updated', { campaignId, reason: 'backfilled' });
+        void evaluateOperatingHubWatches(deps.db, { enterpriseId, trigger: 'publish_url' })
+          .then(() => deps.chatEvents.publish(enterpriseId, 'operating_hub.updated', { reason: 'publish_url_backfilled' }))
+          .catch(() => undefined);
       } else if (input.action === 'request_ai_revision') {
         const rationale = input.rationale?.trim();
         if (!rationale) {
@@ -647,6 +679,16 @@ export function registerThreadRoutes(
             userId: member.user.id,
             reason: note || gate.title,
           });
+        } else if (
+          gate.actionType === 'capability_policy_apply' &&
+          typeof payload.proposalId === 'string'
+        ) {
+          await rejectCapabilityPolicyProposal(deps.db, {
+            enterpriseId,
+            proposalId: String(payload.proposalId),
+            userId: member.user.id,
+            reason: note || gate.title,
+          });
         }
         decisionSummary = `已由 ${member.user.displayName} 拒绝「${gate.title}」${note ? `：${note}` : ''}`;
         const finalized = await finalizeConfirmationGate(deps.db, {
@@ -698,6 +740,40 @@ export function registerThreadRoutes(
             title: `基线提案已生效：${applied.proposal.title}`,
             summary: `${applied.l1Updated ? '已更新 L1 产品档案' : '未改 L1'}，执行 ${applied.evidenceResults.length} 项 L2 证据操作`,
             affectedCount: applied.evidenceResults.length,
+          });
+          break;
+        }
+
+        case 'capability_policy_apply': {
+          if (
+            !member.permissions.includes('members:manage') &&
+            !member.permissions.includes('product:edit') &&
+            member.role !== 'owner'
+          ) {
+            throw new DomainError('FORBIDDEN', '当前账号缺少「成员管理 / 工作方式调整」权限', {
+              operation: 'threads.confirmations.capability_policy_apply',
+            });
+          }
+          const applied = await applyCapabilityPolicyProposalAtomic(deps.db, {
+            enterpriseId,
+            proposalId: String(payload.proposalId ?? ''),
+            expectedSha256: String(payload.expectedSha256 ?? ''),
+            userId: member.user.id,
+            note: note || undefined,
+          });
+          result = {
+            proposalId: applied.proposal.id,
+            capabilityId: applied.binding.capabilityId,
+            appliedRevision: applied.appliedRevision,
+            alreadyApplied: applied.alreadyApplied,
+          };
+          decisionSummary = applied.alreadyApplied
+            ? `该工作方式调整此前已生效（${applied.binding.name} · R${applied.appliedRevision}）`
+            : `已由 ${member.user.displayName} 确认生效「${applied.proposal.title}」（${applied.binding.name} v${applied.binding.baseVersion} · R${applied.appliedRevision}）`;
+          await deps.chatEvents.publish(enterpriseId, 'task.updated', {
+            capabilityId: applied.binding.capabilityId,
+            proposalId: applied.proposal.id,
+            decision: 'capability_policy_applied',
           });
           break;
         }

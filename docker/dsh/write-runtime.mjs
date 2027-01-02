@@ -12,7 +12,8 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 
 const SAFE_ROLE_KEY = /^[a-z0-9_-]{1,64}$/;
-const SAFE_SKILL_KEY = /^[a-z0-9._-]{1,80}$/;
+const SAFE_SKILL_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const MAX_SKILL_KEY_LENGTH = 80;
 const ALLOWED_EXT = /\.(md|txt|json)$/i;
 
 const stat = (path) => lstatSync(path, { throwIfNoEntry: false });
@@ -63,7 +64,7 @@ function syncRoleSkills(dshHome, roleSkills) {
     if (!bundle || !SAFE_ROLE_KEY.test(bundle.roleKey)) {
       throw new Error(`Invalid roleKey: ${String(bundle?.roleKey)}`);
     }
-    if (!SAFE_SKILL_KEY.test(bundle.skillKey)) {
+    if (!SAFE_SKILL_KEY.test(bundle.skillKey) || bundle.skillKey.length > MAX_SKILL_KEY_LENGTH) {
       throw new Error(`Invalid skillKey: ${String(bundle?.skillKey)}`);
     }
     const list = grouped.get(bundle.roleKey) ?? [];
@@ -71,7 +72,16 @@ function syncRoleSkills(dshHome, roleSkills) {
     grouped.set(bundle.roleKey, list);
   }
 
-  for (const [roleKey, bundles] of grouped.entries()) {
+  // Also sweep existing role directories so disabling a role's last skill leaves no stale SKILL.md behind.
+  const roleKeysToSync = new Set(grouped.keys());
+  for (const existingRole of readdirSync(root)) {
+    if (SAFE_ROLE_KEY.test(existingRole)) {
+      roleKeysToSync.add(existingRole);
+    }
+  }
+
+  for (const roleKey of roleKeysToSync) {
+    const bundles = grouped.get(roleKey) ?? [];
     const skillsDir = join(root, roleKey, "skills");
     ensureDir(skillsDir);
     const keep = new Set();

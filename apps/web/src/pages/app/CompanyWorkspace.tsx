@@ -1,15 +1,11 @@
 import { Navigate, Route, Routes } from 'react-router';
 import type { ControlSnapshot, EnterpriseSummary } from '../../api/client';
-import { CompanyModelSettings } from '../../components/models/CompanyModelSettings';
 import { AuditTab } from './AuditTab';
+import { CompanyAdminHubPage } from './CompanyAdminHubPage';
 import { EvidenceTab } from './EvidenceTab';
-import { GovernanceHubTab } from './GovernanceHubTab';
-import { GrowthHubTab } from './GrowthHubTab';
-import { MemberSpacesTab } from './MemberSpacesTab';
-import { OperatingOverviewTab } from './OperatingOverviewTab';
-import { OverviewTab } from './OverviewTab';
-import { ProductProfileTab } from './ProductProfileTab';
+import { OperatingHqPage } from './operating-hub/OperatingHqPage';
 import { ProjectsTab } from './ProjectsTab';
+import { WorksHubPage } from './WorksHubPage';
 
 export function CompanyWorkspace({
   enterprise,
@@ -28,24 +24,50 @@ export function CompanyWorkspace({
 }) {
   return (
     <Routes>
+      <Route path="overview" element={<Navigate to="../operating" replace />} />
+      <Route path="operating" element={<OperatingHqPage enterprise={enterprise} snapshot={snapshot} />} />
+      <Route path="operating/:goalId" element={<OperatingHqPage enterprise={enterprise} snapshot={snapshot} />} />
       <Route
-        path="overview"
+        path="works"
         element={
-          <OverviewTab
+          <WorksHubPage
             enterprise={enterprise}
             snapshot={snapshot}
             currentUserId={currentUserId}
-            modelsRevision={modelsRevision}
+            defaultTab="publish"
+          />
+        }
+      />
+      <Route
+        path="company-admin"
+        element={
+          <CompanyAdminHubPage
+            enterprise={enterprise}
+            snapshot={snapshot}
+            currentUserId={currentUserId}
+            defaultTab="charter"
+            onModelsChanged={onModelsChanged}
             onRefresh={onRefresh}
           />
         }
       />
-      <Route path="operating" element={<OperatingOverviewTab enterprise={enterprise} snapshot={snapshot} />} />
-      <Route path="product" element={<ProductProfileTab enterprise={enterprise} snapshot={snapshot} />} />
+
+      {/* Backward-compatible aliases for legacy toolbox URLs (preserve query params like ?campaignId= & ?tab=) */}
+      <Route
+        path="product"
+        element={
+          <WorksHubPage
+            enterprise={enterprise}
+            snapshot={snapshot}
+            currentUserId={currentUserId}
+            defaultTab="product"
+          />
+        }
+      />
       <Route
         path="campaigns"
         element={
-          <GrowthHubTab
+          <WorksHubPage
             enterprise={enterprise}
             snapshot={snapshot}
             currentUserId={currentUserId}
@@ -55,12 +77,19 @@ export function CompanyWorkspace({
       />
       <Route
         path="spaces"
-        element={<MemberSpacesTab enterprise={enterprise} currentUserId={currentUserId} />}
+        element={
+          <WorksHubPage
+            enterprise={enterprise}
+            snapshot={snapshot}
+            currentUserId={currentUserId}
+            defaultTab="docs"
+          />
+        }
       />
       <Route
         path="analytics"
         element={
-          <GrowthHubTab
+          <WorksHubPage
             enterprise={enterprise}
             snapshot={snapshot}
             currentUserId={currentUserId}
@@ -70,24 +99,33 @@ export function CompanyWorkspace({
       />
       <Route
         path="models"
-        element={<CompanyModelSettings enterprise={enterprise} onChanged={onModelsChanged} />}
-      />
-      <Route
-        path="governance-hub"
         element={
-          <GovernanceHubTab
+          <CompanyAdminHubPage
             enterprise={enterprise}
             snapshot={snapshot}
             currentUserId={currentUserId}
+            defaultTab="models"
+            onModelsChanged={onModelsChanged}
             onRefresh={onRefresh}
           />
         }
       />
-      {/* Legacy nine-role governance routes redirect to the streamlined hub */}
-      <Route path="team" element={<Navigate to="../governance-hub" replace />} />
-      <Route path="operations" element={<Navigate to="../governance-hub" replace />} />
-      <Route path="governance" element={<Navigate to="../governance-hub" replace />} />
-      {/* Legacy direct routes retained for full compatibility */}
+      <Route
+        path="governance-hub"
+        element={
+          <CompanyAdminHubPage
+            enterprise={enterprise}
+            snapshot={snapshot}
+            currentUserId={currentUserId}
+            defaultTab="charter"
+            onModelsChanged={onModelsChanged}
+            onRefresh={onRefresh}
+          />
+        }
+      />
+      <Route path="team" element={<Navigate to="../company-admin?tab=team" replace />} />
+      <Route path="operations" element={<Navigate to="../company-admin?tab=charter" replace />} />
+      <Route path="governance" element={<Navigate to="../company-admin?tab=charter" replace />} />
       <Route path="projects" element={<ProjectsTab enterprise={enterprise} snapshot={snapshot} onRefresh={onRefresh} />} />
       <Route path="evidence" element={<EvidenceTab enterprise={enterprise} snapshot={snapshot} />} />
       <Route path="audit" element={<AuditTab enterprise={enterprise} />} />

@@ -1,0 +1,20 @@
+{
+  "name": "DOFWD Design System",
+  "version": "1.0.0",
+  "entry": "apps/web/src/design-system/index.tsx",
+  "scope": ".df-ui",
+  "styles": "apps/web/src/design-system/system.css",
+  "guide": "jeff/DOFWD-Design-System.md",
+  "components": [
+    {"export":"Status","use":"业务语义","kinds":["decision","issue","result","review","brief"],"check":"图标加文字，不单靠颜色"},
+    {"export":"Button","use":"触发动作","variants":["primary","secondary","plain","danger"],"check":"每个判断区一个主要动作，危险动作明确对象和后果"},
+    {"export":"Segments","use":"同一对象的少量互斥视图","check":"选择状态可读，方向键切换，切换不执行业务操作"},
+    {"export":"DecisionCard","use":"正式待决策事项","fields":["id","revision","subject","question","reason","proposal","waiting","deadline"],"check":"只开确认界面，批准不等于执行"},
+    {"export":"RecordSheet","use":"保留列表上下文的原地详情","check":"条件挂载，Esc 关闭，焦点返回，不叠加第二层弹窗"},
+    {"export":"RecordRow","use":"整行可打开的记录","check":"不嵌套按钮，给出名称、解释和状态"},
+    {"export":"ApprovalChoice","use":"规则名片中的等待方式（REQ-067 自定义单选卡片组）","initial":null,"values":["wait","auto"],"check":"未经选择不能启用，auto 不能覆盖强制审批"},
+    {"export":"Metric","use":"非负目标与实际值","check":"时间、来源、单位一致，零分母或缺失显示待核实"},
+    {"export":"Trend","use":"按期对比非负数据","check":"时间桶标签唯一，共用纵轴上限，附数值"},
+    {"export":"Feedback","use":"非正常数据状态","states":["empty","loading","error","stale","locked"],"check":"显示原因和可执行的下一步，失败不报零"}
+  ]
+}

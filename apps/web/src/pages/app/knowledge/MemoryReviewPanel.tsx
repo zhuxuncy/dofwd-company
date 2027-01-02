@@ -25,7 +25,7 @@ import {
   type MemoryTierCounts,
 } from '../../../api/client';
 import { CardGridSkeleton } from '../../../components/AppLoading';
-import { AppSelect } from '../../../components/AppSelect';
+import { AppCheckbox, AppDatePicker, AppSelect } from '../../../components/form';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { ConfirmModal } from '../../../components/ConfirmModal';
 import { DetailDrawer } from '../../../components/DetailDrawer';
@@ -773,11 +773,10 @@ export function MemoryReviewPanel({
               </label>
               <label className="ui-label">
                 有效期至（留空长期有效）
-                <input
-                  className="ui-input"
-                  type="date"
+                <AppDatePicker
+                  placeholder="长期有效"
                   value={form.expiresDate}
-                  onChange={(e) => setForm({ ...form, expiresDate: e.target.value })}
+                  onChange={(val) => setForm({ ...form, expiresDate: val })}
                 />
               </label>
             </div>
@@ -790,27 +789,30 @@ export function MemoryReviewPanel({
                 onChange={(e) => setForm({ ...form, counterExample: e.target.value })}
               />
             </label>
-            <label className="row-nowrap" style={{ gap: 6, fontSize: 12.5, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={form.pinCore}
-                onChange={(e) => setForm({ ...form, pinCore: e.target.checked })}
-              />
-              <span>审核通过后固定为核心常驻记忆（超额时自动降级最久未用项至归档）</span>
-            </label>
+            <AppCheckbox
+              size="sm"
+              checked={form.pinCore}
+              onChange={(checked) => setForm({ ...form, pinCore: checked })}
+              label="审核通过后固定为核心常驻记忆（超额时自动降级最久未用项至归档）"
+              style={{ fontSize: 12.5 }}
+            />
             {evidences.length > 0 && (
               <div className="tp-field">
                 <span className="tp-field-label">绑定事实证据（证据撤回时，此经验将自动隔离）</span>
                 <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
                   {evidences.map((ev) => (
-                    <label key={ev.id} className="row-nowrap" style={{ gap: 5, fontSize: 12, cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={form.linkedEvidenceIds.includes(ev.id)}
-                        onChange={() => toggleEvidence(ev.id)}
-                      />
-                      <span className="mono">{ev.code}</span> {ev.title}
-                    </label>
+                    <AppCheckbox
+                      key={ev.id}
+                      size="sm"
+                      checked={form.linkedEvidenceIds.includes(ev.id)}
+                      onChange={() => toggleEvidence(ev.id)}
+                      label={
+                        <>
+                          <span className="mono">{ev.code}</span> {ev.title}
+                        </>
+                      }
+                      style={{ fontSize: 12 }}
+                    />
                   ))}
                 </div>
               </div>

@@ -11,24 +11,22 @@ import {
   Users,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import {
   apiRequest,
+  listGovernanceDecisionsApi,
+  listInterventionsApi,
+  listResourceConflictsApi,
   type ConfirmationGateRecord,
   type ControlSnapshot,
   type EnterpriseSummary,
-  type MemberTaskPriority,
-  type MemberTaskQueueResponse,
-  type MemberTaskStatus,
+  type OperatingGoalSummary,
   type TaskThreadArtifactsResponse,
   type TaskThreadCampaignActionPayload,
   type TaskThreadSummary,
-  type UnifiedInboxItem,
-  type UnifiedInboxResponse,
   type UserInfo,
 } from '../../../api/client';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
-import { WorkspacePetOverlay } from '../../../components/pet/WorkspacePetOverlay';
 import { useToast } from '../../../components/ToastProvider';
 import { EnterpriseDshStore, type EnterpriseDshState } from '../../../dsh-client';
 import { MotionPageTransition } from '../../../lib/motion';
@@ -40,12 +38,12 @@ import { ChatSidebar } from './ChatSidebar';
 import { ConfirmationGateBar } from './ConfirmationGateBar';
 import { DshInteractionDock, DshTranscriptView, extractDshPreviewTargets } from './DshTranscriptView';
 import { FilePreviewModal, type PreviewTarget } from './FilePreviewModal';
-import { MyTasksPanel, type MemberTaskPatchInput } from './MyTasksPanel';
 import { SecretKeyEntryModal } from './SecretKeyEntryModal';
 import { isSafeInternalAppHref, type SmartUiAction } from './smart-ui/types';
 import { ThreadArtifactPane } from './ThreadArtifactPane';
 import { MAX_COMPOSER_FILES, normalizeIncomingFiles, ThreadComposer } from './ThreadComposer';
 import { useResizablePane } from './useResizablePane';
+import { computeOperatingBadgeCount } from '../operating-hub/hq-helpers';
 
 const EMPTY_DSH_STATE: EnterpriseDshState = {
   connection: 'sleeping',
@@ -141,21 +139,26 @@ export function AgentChatWorkspace({
   onRefresh: () => Promise<void>;
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { notify } = useToast();
   const isToolView = subSegment !== '';
   const pendingSeedThreadRef = useRef<string | null>(null);
 
+  const activeOperatingGoalId = useMemo(() => {
+    const match = location.pathname.match(/\/operating\/([^/?#]+)/);
+    return match ? decodeURIComponent(match[1]!) : null;
+  }, [location.pathname]);
+
   const [threads, setThreads] = useState<TaskThreadSummary[]>([]);
+  const [operatingGoals, setOperatingGoals] = useState<OperatingGoalSummary[]>([]);
+  const [pendingPublishCount, setPendingPublishCount] = useState(0);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [artifacts, setArtifacts] = useState<TaskThreadArtifactsResponse | null>(null);
   const [creatingThread, setCreatingThread] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
-  const [taskQueue, setTaskQueue] = useState<MemberTaskQueueResponse | null>(null);
-  const [unifiedInbox, setUnifiedInbox] = useState<UnifiedInboxResponse | null>(null);
-  const [showingTasks, setShowingTasks] = useState(false);
-  const [tasksInitialTab, setTasksInitialTab] = useState<'assigned_to_me' | 'review_by_me' | 'assigned_by_me' | 'needs_reassign'>('assigned_to_me');
+  const [operatingPendingCount, setOperatingPendingCount] = useState(0);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -178,16 +181,7 @@ export function AgentChatWorkspace({
   const [secretGateTarget, setSecretGateTarget] = useState<ConfirmationGateRecord | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'appearance' | 'pet' | 'history' | 'account' | 'shortcuts'>('appearance');
-  const [petVisible, setPetVisible] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('dofwd-pet-overlay-visible') !== '0';
-    } catch {
-      return true;
-    }
-  });
-  const [petReloadToken, setPetReloadToken] = useState(0);
-  const [petChatOpen, setPetChatOpen] = useState(false);
+  const [settingsTab] = useState<'appearance' | 'history' | 'account' | 'shortcuts'>('appearance');
   const [emergencyOpen, setEmergencyOpen] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark' | 'system'>(() => {
@@ -289,6 +283,8 @@ export function AgentChatWorkspace({
     });
   }, []);
 
+  const canStop = hasPermission(enterprise, 'governance:stop');
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -297,11 +293,14 @@ export function AgentChatWorkspace({
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
         e.preventDefault();
         toggleSidebarCollapsed();
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '.' && canStop) {
+        e.preventDefault();
+        setEmergencyOpen((v) => !v);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [toggleSidebarCollapsed]);
+  }, [toggleSidebarCollapsed, canStop]);
 
   const loadThreads = useCallback(async (pickFirst = false) => {
     try {
@@ -321,16 +320,46 @@ export function AgentChatWorkspace({
 
   const loadInbox = useCallback(async () => {
     try {
-      const [inbox, queue] = await Promise.all([
-        apiRequest<UnifiedInboxResponse>(`/api/enterprises/${enterprise.id}/chat/inbox`),
-        apiRequest<MemberTaskQueueResponse>(`/api/enterprises/${enterprise.id}/chat/my-tasks`),
+      const [opDash, goalsRes, decRes, conflictRes, intRes] = await Promise.all([
+        apiRequest<{ todos?: { awaitingHumanNodes?: number; pendingPublishCampaigns?: number } }>(
+          `/api/enterprises/${enterprise.id}/operating-hub/dashboard`,
+        ).catch(() => null),
+        apiRequest<{ goals: OperatingGoalSummary[] }>(
+          `/api/enterprises/${enterprise.id}/operating-hub/goals`,
+        ).catch(() => ({ goals: [] })),
+        listGovernanceDecisionsApi(enterprise.id).catch(() => ({ decisions: [], launchItems: [] })),
+        listResourceConflictsApi(enterprise.id).catch(() => ({ conflicts: [] })),
+        listInterventionsApi(enterprise.id).catch(() => ({
+          interventions: [],
+          unverifiedReceipts: [],
+        })),
       ]);
-      setUnifiedInbox(inbox);
-      setTaskQueue(queue);
+      setOperatingGoals(goalsRes.goals ?? []);
+      const awaitingNodes = opDash?.todos?.awaitingHumanNodes ?? 0;
+      const pendingPub = opDash?.todos?.pendingPublishCampaigns ?? 0;
+      const pendingDecisions = decRes.decisions.filter((d) => d.status === 'pending').length;
+      const openConflicts = conflictRes.conflicts.filter((c) => c.status === 'open').length;
+      const unverifiedReceipts = intRes.unverifiedReceipts.length;
+      setPendingPublishCount(pendingPub);
+      setOperatingPendingCount(
+        computeOperatingBadgeCount({
+          awaitingHumanNodes: awaitingNodes,
+          pendingPublishCampaigns: pendingPub,
+          pendingGovernanceDecisions: pendingDecisions,
+          openConflicts,
+          unverifiedReceipts,
+        }),
+      );
     } catch {
       // Non-blocking background refresh.
     }
   }, [enterprise.id]);
+
+  useEffect(() => {
+    const onOperatingChanged = () => void loadInbox();
+    window.addEventListener('dofwd:operating-updated', onOperatingChanged);
+    return () => window.removeEventListener('dofwd:operating-updated', onOperatingChanged);
+  }, [loadInbox]);
 
   const loadArtifacts = useCallback(async (threadId: string | null) => {
     if (!threadId) {
@@ -375,17 +404,15 @@ export function AgentChatWorkspace({
 
   useEffect(() => {
     if (!dshStore) return;
-    // Keep the DSH session live when the embodied pet chat drawer is open, even on tool sub-pages.
-    if (((isToolView || showingTasks) && !petChatOpen) || !activeThread) {
+    if (isToolView || !activeThread) {
       dshStore.openThread(null);
       return;
     }
     dshStore.openThread(activeThread);
-  }, [dshStore, isToolView, showingTasks, petChatOpen, activeThread]);
+  }, [dshStore, isToolView, activeThread]);
 
   // Lazy creation: clicking "+ 新建对话" opens a blank canvas without creating an empty DB row.
   const handleStartNewDraft = useCallback(() => {
-    setShowingTasks(false);
     setActiveThreadId(null);
     setArtifacts(null);
     setArtifactOpen(false);
@@ -425,14 +452,13 @@ export function AgentChatWorkspace({
 
   // Default the artifact tab to files when a thread only has presented files.
   useEffect(() => {
-    if (!activeThreadId || isToolView || showingTasks) return;
+    if (!activeThreadId || isToolView) return;
     if (!artifacts?.campaign && !artifacts?.videoProject && previewItems.length > 0) {
       setArtifactTab('file');
     }
   }, [
     activeThreadId,
     isToolView,
-    showingTasks,
     artifacts?.campaign,
     artifacts?.videoProject,
     previewItems.length,
@@ -459,7 +485,6 @@ export function AgentChatWorkspace({
         linkedCampaignId: opts?.linkedCampaignId ?? null,
       });
       setThreads((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
-      setShowingTasks(false);
       setActiveThreadId(created.id);
       if (isToolView) navigate(`/app/c/${enterprise.id}`);
       if (opts?.initialPrompt) {
@@ -502,7 +527,6 @@ export function AgentChatWorkspace({
     const requestedThreadId = searchParams.get('thread');
     if (!requestedThreadId) return;
     pendingSeedThreadRef.current = requestedThreadId;
-    setShowingTasks(false);
     if (threads.some((t) => t.id === requestedThreadId)) {
       setActiveThreadId(requestedThreadId);
       setSearchParams({}, { replace: true });
@@ -555,7 +579,7 @@ export function AgentChatWorkspace({
     setComposerFiles((prev) => prev.filter((_, i) => i !== index));
   }, []);
 
-  const canDropFilesOnChat = !isToolView && !showingTasks;
+  const canDropFilesOnChat = !isToolView;
 
   const handleMainDragEnter = useCallback(
     (e: React.DragEvent<HTMLElement>) => {
@@ -785,72 +809,9 @@ export function AgentChatWorkspace({
     }
   }, [enterprise.id, activeThreadId, notify]);
 
-  const handleJumpInboxItem = useCallback(async (item: UnifiedInboxItem) => {
-    if (item.linkedThreadId) {
-      setShowingTasks(false);
-      setActiveThreadId(item.linkedThreadId);
-      setArtifactTab('deliverable');
-      setArtifactOpen(true);
-      if (isToolView) navigate(`/app/c/${enterprise.id}`);
-      return;
-    }
-    if (item.campaignId) {
-      const existing = threads.find((t) => t.linkedCampaignId === item.campaignId);
-      if (existing) {
-        setShowingTasks(false);
-        setActiveThreadId(existing.id);
-        setArtifactTab('deliverable');
-        setArtifactOpen(true);
-        if (isToolView) navigate(`/app/c/${enterprise.id}`);
-        return;
-      }
-      const created = await handleCreateThread({
-        title: item.title.slice(0, 40),
-        visibility: 'team',
-        linkedCampaignId: item.campaignId,
-      });
-      if (created) {
-        setArtifactTab('deliverable');
-        setArtifactOpen(true);
-      }
-      return;
-    }
-    setTasksInitialTab('assigned_to_me');
-    setShowingTasks(true);
-  }, [isToolView, navigate, enterprise.id, handleCreateThread]);
-
-  const handleUpdateTask = useCallback(async (taskId: string, patch: MemberTaskPatchInput) => {
-    await apiRequest(`/api/enterprises/${enterprise.id}/chat/tasks/${taskId}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    });
-    await loadInbox();
-  }, [enterprise.id, loadInbox]);
-
-  const handleDeleteTask = useCallback(async (taskId: string) => {
-    await apiRequest(`/api/enterprises/${enterprise.id}/chat/tasks/${taskId}`, { method: 'DELETE' });
-    await loadInbox();
-  }, [enterprise.id, loadInbox]);
-
-  const handleCreateQuickTask = useCallback(async (input: {
-    title: string;
-    description: string;
-    priority: MemberTaskPriority;
-    assigneeType: 'human' | 'ai_role';
-    assigneeUserId: string | null;
-    assigneeRoleKey: string | null;
-  }) => {
-    await apiRequest(`/api/enterprises/${enterprise.id}/chat/tasks`, {
-      method: 'POST',
-      body: JSON.stringify(input),
-    });
-    await loadInbox();
-  }, [enterprise.id, loadInbox]);
-
   const canReview = hasPermission(enterprise, 'campaign:review');
-  const pendingTasksCount = unifiedInbox
-    ? unifiedInbox.counts.totalPending
-    : (taskQueue?.counts?.totalPending ?? 0);
+  // Strict 1:1 count with actionable items inside「AI 公司」.
+  const pendingTasksCount = operatingPendingCount;
 
   const paneToggleLabel = artifactOpen
     ? '收起右侧产物工作台'
@@ -866,11 +827,14 @@ export function AgentChatWorkspace({
         user={user}
         enterprises={enterprises}
         activeEnterprise={enterprise}
+        operatingGoals={operatingGoals}
+        activeOperatingGoalId={activeOperatingGoalId}
+        pendingPublishCount={pendingPublishCount}
         threads={threads}
         activeThreadId={activeThreadId}
-        showingTasks={showingTasks}
         activeSubSegment={subSegment}
         pendingTasksCount={pendingTasksCount}
+        canStop={canStop}
         mobileOpen={mobileMenuOpen}
         collapsed={sidebarCollapsed}
         width={leftPane.width}
@@ -878,9 +842,9 @@ export function AgentChatWorkspace({
         creatingThread={creatingThread}
         onToggleCollapse={toggleSidebarCollapsed}
         onCloseMobile={() => setMobileMenuOpen(false)}
+        onCreateOperatingGoal={() => navigate(`/app/c/${enterprise.id}/operating?newGoal=1`)}
         onCreateThread={handleStartNewDraft}
         onSelectThread={(t) => {
-          setShowingTasks(false);
           setActiveThreadId(t.id);
           setArtifactOpen(false);
           setActivePreviewTarget(null);
@@ -899,10 +863,7 @@ export function AgentChatWorkspace({
           }
         }}
         onArchiveThread={(t) => void handleArchiveThread(t)}
-        onOpenTasks={() => {
-          setShowingTasks(true);
-          if (isToolView) navigate(`/app/c/${enterprise.id}`);
-        }}
+        onOpenEmergency={() => setEmergencyOpen(true)}
         onOpenPalette={() => setPaletteOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -943,83 +904,9 @@ export function AgentChatWorkspace({
                 )}
                 <strong style={{ fontSize: 15 }}>{currentSectionTitle}</strong>
               </div>
-              <button
-                type="button"
-                className="ui-btn ui-btn-sm ui-btn-ghost"
-                onClick={() => navigate(`/app/c/${enterprise.id}`)}
-              >
-                返回任务工作台
-              </button>
             </header>
             <div className="wc-tool-body">
               <MotionPageTransition motionKey={subSegment}>{toolContent}</MotionPageTransition>
-            </div>
-          </>
-        ) : showingTasks ? (
-          <>
-            <header className="wc-header">
-              <div className="wc-header-left">
-                <button
-                  type="button"
-                  className="wc-icon-toggle wc-mobile-only"
-                  aria-label="打开导航"
-                  onClick={() => setMobileMenuOpen(true)}
-                >
-                  <Menu size={18} />
-                </button>
-                {!isCompactViewport && sidebarCollapsed && (
-                  <button
-                    type="button"
-                    className="wc-icon-toggle"
-                    title="展开侧栏 (⌘B)"
-                    aria-label="展开侧栏"
-                    onClick={toggleSidebarCollapsed}
-                  >
-                    <PanelLeft size={16} />
-                  </button>
-                )}
-                <strong style={{ fontSize: 15 }}>待我处理</strong>
-              </div>
-              <button
-                type="button"
-                className="ui-btn ui-btn-sm ui-btn-ghost"
-                onClick={() => setShowingTasks(false)}
-              >
-                返回任务工作台
-              </button>
-            </header>
-            <div className="wc-tool-body">
-              <MotionPageTransition motionKey="tasks">
-                <MyTasksPanel
-                  enterpriseId={enterprise.id}
-                  queue={taskQueue}
-                  inbox={unifiedInbox}
-                  initialTab={tasksInitialTab}
-                  onJumpToItem={(item) => void handleJumpInboxItem(item)}
-                  onRefresh={async () => {
-                    await loadInbox();
-                  }}
-                  onUpdateTaskStatus={async (taskId, status) => {
-                    await apiRequest(`/api/enterprises/${enterprise.id}/chat/tasks/${taskId}`, {
-                      method: 'PATCH',
-                      body: JSON.stringify({ status }),
-                    });
-                    await loadInbox();
-                  }}
-                  onUpdateTask={handleUpdateTask}
-                  onDeleteTask={handleDeleteTask}
-                  onOpenCreateTask={() => {
-                    void handleCreateQuickTask({
-                      title: '待跟进事项',
-                      description: '',
-                      priority: 'normal' as MemberTaskPriority,
-                      assigneeType: 'human',
-                      assigneeUserId: user.id,
-                      assigneeRoleKey: null,
-                    });
-                  }}
-                />
-              </MotionPageTransition>
             </div>
           </>
         ) : (
@@ -1274,11 +1161,11 @@ export function AgentChatWorkspace({
         )}
       </main>
 
-      {!isToolView && !showingTasks && !isCompactViewport && artifactOpen && (
+      {!isToolView && !isCompactViewport && artifactOpen && (
         <div className="wc-resize-handle is-right" {...rightPane.handleProps} />
       )}
 
-      {!isToolView && !showingTasks && (
+      {!isToolView && (
         <ThreadArtifactPane
           open={artifactOpen}
           enterpriseId={enterprise.id}
@@ -1410,16 +1297,6 @@ export function AgentChatWorkspace({
         enterprise={enterprise}
         theme={theme}
         accent={accent}
-        petVisible={petVisible}
-        onTogglePetVisible={(next) => {
-          setPetVisible(next);
-          try {
-            window.localStorage.setItem('dofwd-pet-overlay-visible', next ? '1' : '0');
-          } catch {
-            // noop
-          }
-        }}
-        onPetChanged={() => setPetReloadToken((v) => v + 1)}
         onThreadsChanged={async () => {
           await Promise.all([loadThreads(false), loadInbox()]);
         }}
@@ -1442,36 +1319,6 @@ export function AgentChatWorkspace({
         projects={snapshot?.projects ?? []}
         onClose={() => setEmergencyOpen(false)}
         onDone={onRefresh}
-      />
-
-      <WorkspacePetOverlay
-        enterpriseId={enterprise.id}
-        currentUserId={user.id}
-        snapshot={snapshot}
-        dshState={dshState}
-        pendingGates={artifacts?.pendingConfirmations ?? []}
-        threads={threads}
-        activeThread={activeThread}
-        reloadToken={petReloadToken}
-        onSelectThread={(threadId) => setActiveThreadId(threadId)}
-        onStartNewThread={() => setActiveThreadId(null)}
-        onSendMessage={handleSendMessage}
-        onStopGenerating={dshStore ? () => dshStore.cancel() : undefined}
-        onOpenFullWorkspace={() => {
-          setShowingTasks(false);
-          navigate(`/app/c/${enterprise.id}`);
-        }}
-        onOpenFullInbox={() => {
-          setShowingTasks(true);
-          void loadInbox();
-        }}
-        onOpenPetSettings={() => {
-          setSettingsTab('pet');
-          setSettingsOpen(true);
-        }}
-        onPetHubOpenChange={setPetChatOpen}
-        onRefreshSidebarInbox={() => void loadInbox()}
-        visible={petVisible}
       />
     </div>
   );

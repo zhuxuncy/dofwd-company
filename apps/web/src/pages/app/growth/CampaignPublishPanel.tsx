@@ -45,7 +45,7 @@ import {
 } from '../../../api/client';
 import { DashboardSkeleton } from '../../../components/AppLoading';
 import { AppPagination, useClientPagination } from '../../../components/AppPagination';
-import { AppSelect } from '../../../components/AppSelect';
+import { AppCheckbox, AppSelect } from '../../../components/form';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { DetailDrawer } from '../../../components/DetailDrawer';
 import { ToolEmptyState, ToolToolbar } from '../../../components/ToolPageShell';
@@ -332,6 +332,22 @@ export function CampaignPublishPanel({
       cancelled = true;
     };
   }, [fromWorkspaceItemId, enterprise.id]);
+
+  // Support jumping directly from Inbox or War Room to open a specific campaign drawer.
+  const targetCampaignIdParam = searchParams.get('campaignId');
+  useEffect(() => {
+    if (!targetCampaignIdParam || loading) return;
+    const found = campaigns.find((c) => c.id === targetCampaignIdParam);
+    if (found) {
+      setSelectedId(found.id);
+    } else if (!showArchived) {
+      setShowArchived(true);
+      return;
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('campaignId');
+    setSearchParams(next, { replace: true });
+  }, [targetCampaignIdParam, loading, campaigns, showArchived]);
 
   const selected = campaigns.find((c) => c.id === selectedId) ?? null;
 
@@ -906,18 +922,13 @@ export function CampaignPublishPanel({
                 ]}
               />
             </div>
-            <label
-              className="row-nowrap"
-              style={{ gap: 5, fontSize: 12.5, color: 'var(--fg-secondary)', cursor: 'pointer', whiteSpace: 'nowrap' }}
-            >
-              <input
-                type="checkbox"
-                checked={showArchived}
-                style={{ width: 'auto' }}
-                onChange={(e) => setShowArchived(e.target.checked)}
-              />
-              显示已归档
-            </label>
+            <AppCheckbox
+              size="sm"
+              checked={showArchived}
+              onChange={setShowArchived}
+              label="显示已归档"
+              style={{ fontSize: 12.5, color: 'var(--fg-secondary)', whiteSpace: 'nowrap' }}
+            />
           </>
         }
       />
@@ -1703,14 +1714,13 @@ export function CampaignPublishPanel({
                       </div>
                     )}
                     {guardrails.blockingCount > 0 && hasAnyPermission(enterprise, ['campaign:review']) && (
-                      <label className="row" style={{ gap: 6, fontSize: 12, cursor: 'pointer', color: '#991b1b' }}>
-                        <input
-                          type="checkbox"
-                          checked={overrideGuardrails}
-                          onChange={(e) => setOverrideGuardrails(e.target.checked)}
-                        />
-                        <span>已知风险仍提交通过（将记录至企业审计日志）</span>
-                      </label>
+                      <AppCheckbox
+                        size="sm"
+                        checked={overrideGuardrails}
+                        onChange={setOverrideGuardrails}
+                        label="已知风险仍提交通过（将记录至企业审计日志）"
+                        style={{ fontSize: 12, color: '#991b1b' }}
+                      />
                     )}
                   </div>
                 )}
@@ -2184,8 +2194,8 @@ export function CampaignPublishPanel({
                       const checked = citedEvidenceIds.includes(ev.id);
                       return (
                         <label key={ev.id} className="filter-pill" style={{ cursor: 'pointer' }}>
-                          <input
-                            type="checkbox"
+                          <AppCheckbox
+                            size="sm"
                             checked={checked}
                             onChange={() =>
                               setCitedEvidenceIds((prev) =>

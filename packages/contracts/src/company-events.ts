@@ -28,6 +28,15 @@ export const COMPANY_EVENT_MOODS = [
 export const companyEventMoodSchema = z.enum(COMPANY_EVENT_MOODS);
 export type CompanyEventMood = z.infer<typeof companyEventMoodSchema>;
 
+export type PetAnimationBucket =
+  | 'idle'
+  | 'work'
+  | 'thinking'
+  | 'waiting'
+  | 'celebrate'
+  | 'alert'
+  | 'play';
+
 export const companyEventCategoriesEnabledSchema = z.object({
   task_lifecycle: z.boolean().default(true),
   channel_metrics: z.boolean().default(true),

@@ -32,6 +32,12 @@
 4. **避免孤立空列**。多列卡片网格优先使用 `auto-fit` 而非 `auto-fill`，确保卡片数较少（如 3 张模板卡）时在宽屏上均匀铺展、不留下空列。
 5. **多视口验收**。涉及布局或样式的改动，至少核验超宽/桌面（如 `1920×900` / `1440×900`）、展开与折叠侧栏、手机端（`390×844`）三种状态无横向溢出、无大片异常留白与裁切。
 
+## 基础表单组件自研规范
+
+1. **禁止使用浏览器默认控件外观**。严禁在业务页面直接编写原生 `<select>`、`<input type="checkbox">`、`<input type="radio">`、`<input type="date">`、`<input type="datetime-local">`、带原生上下箭头的 `<input type="number">`、`<input type="range">`，新代码亦不得使用裸 `<input>` / `<textarea>`。
+2. **统一从自研组件库导入**。所有下拉、单行输入、数值输入、多行文本域、勾选框、开关与日期/日期时间选择器一律从 `apps/web/src/components/form` 导入：`AppSelect`、`AppInput`、`AppNumberInput`、`AppTextarea`、`AppCheckbox`、`AppSwitch`、`AppDatePicker`。
+3. **跨主题与防回退守卫**。新增或扩展表单组件必须沿用 `tokens.css` 语义变量、`light-dark(...)` 与统一焦点环；`apps/web/src/components/form/form-controls.test.ts` 包含静态扫描守卫，禁止上述原生控件回退。
+
 ## 项目独立性
 
 - 开发时先初始化本机凭据并拉起本项目的 Docker Compose 中间件（PostgreSQL 18 / Redis 7 / SeaweedFS 4.53），再从仓库根目录运行 `pnpm dev` 启动 `apps/` 下的 Web、API、Worker 和模型网关。

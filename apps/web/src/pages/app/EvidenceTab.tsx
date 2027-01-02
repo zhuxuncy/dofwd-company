@@ -21,7 +21,7 @@ import {
   type EvidenceItemRecord,
 } from '../../api/client';
 import { CardGridSkeleton } from '../../components/AppLoading';
-import { AppSelect } from '../../components/AppSelect';
+import { AppCheckbox, AppSelect } from '../../components/form';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ConfirmModal } from '../../components/ConfirmModal';
 import { DetailDrawer } from '../../components/DetailDrawer';
@@ -752,14 +752,13 @@ export function EvidenceTab({
               onChange={(e) => setClaimText(e.target.value)}
             />
           </label>
-          <label className="row-nowrap" style={{ gap: 6, fontSize: 12.5, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={createNewVersion}
-              onChange={(e) => setCreateNewVersion(e.target.checked)}
-            />
-            <span>若编号已存在，自动递增发布为新版本</span>
-          </label>
+          <AppCheckbox
+            size="sm"
+            checked={createNewVersion}
+            onChange={setCreateNewVersion}
+            label="若编号已存在，自动递增发布为新版本"
+            style={{ fontSize: 12.5 }}
+          />
         </form>
       </DetailDrawer>
 

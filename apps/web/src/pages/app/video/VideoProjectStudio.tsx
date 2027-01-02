@@ -1,11 +1,15 @@
 import {
-  ChevronDown,
-  ChevronUp,
+  Archive,
+  ArchiveRestore,
+  CheckCircle2,
+  Clapperboard,
   Copy,
   Download,
+  Eye,
   Film,
   Mic,
   MoreHorizontal,
+  Network,
   Play,
   Redo2,
   RefreshCw,
@@ -13,6 +17,7 @@ import {
   Share2,
   Sparkles,
   Undo2,
+  Wand2,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -29,13 +34,18 @@ import {
   videoRenderOutputUrl,
   videoSubtitleDownloadUrl,
 } from './api';
+import { AutoFilmAndRoughCutPanel } from './AutoFilmAndRoughCutPanel';
+import { CreativeCanvas } from './CreativeCanvas';
+import { DirectorAndBatchPanel } from './DirectorAndBatchPanel';
 import { NarrationAndSubtitlesPanel } from './NarrationAndSubtitlesPanels';
 import { ScriptRevisionPanel, StoryboardPanel } from './ShotPanels';
 import { TimelineAndAudioPanel } from './TimelineAndAudioPanels';
 import type { VideoProjectDetail } from './types';
+import type { VisualContinuityReport } from './visual-review';
+import { VisualReviewModal } from './VisualReviewModal';
 import './video-studio.css';
 
-type StudioTab = 'board' | 'script' | 'audio' | 'timeline';
+type StudioTab = 'board' | 'director' | 'audio' | 'timeline' | 'canvas' | 'autofilm' | 'script' | 'delivery';
 
 export function VideoProjectStudio({
   enterpriseId,
@@ -62,10 +72,12 @@ export function VideoProjectStudio({
   const [project, setProject] = useState<VideoProjectDetail | null>(initialProject ?? null);
   const [loading, setLoading] = useState(!initialProject || initialProject.id !== projectId);
   const [tab, setTab] = useState<StudioTab>('board');
+  const [focusSlot, setFocusSlot] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState(initialProject?.title ?? '');
   const [rendering, setRendering] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const [renderPreviewOpen, setRenderPreviewOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewReport, setReviewReport] = useState<VisualContinuityReport | null>(null);
   const moreMenuRef = useRef<HTMLDivElement>(null);
 
   async function reload() {
@@ -83,6 +95,7 @@ export function VideoProjectStudio({
   }
 
   useEffect(() => {
+    setReviewReport(null);
     void reload();
   }, [enterpriseId, projectId, refreshSignal]);
 
@@ -115,6 +128,9 @@ export function VideoProjectStudio({
         .then((next) => {
           setProject(next);
           onProjectChange?.(next);
+          if (next.activeRenderJob?.status === 'succeeded') {
+            setTab('delivery');
+          }
         })
         .catch(() => undefined);
     }, 2000);
@@ -127,6 +143,11 @@ export function VideoProjectStudio({
     onProjectChange?.(next);
   }
 
+  function jumpToShot(slot: string) {
+    setFocusSlot(slot);
+    setTab('board');
+  }
+
   async function saveTitle() {
     if (!project || !titleDraft.trim() || titleDraft.trim() === project.title) return;
     try {
@@ -137,6 +158,35 @@ export function VideoProjectStudio({
       notify('项目标题已更新', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : '修改标题失败', 'error');
+    }
+  }
+
+  async function handleStartVisualMode() {
+    if (!project) return;
+    try {
+      const next = await updateVideoProjectMeta(enterpriseId, project.id, {
+        sourceMode: 'library',
+      });
+      applyProject(next);
+      setTab('director');
+      notify('已切换为配画面模式，可立即匹配素材或批量补镜', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '切换失败', 'error');
+    }
+  }
+
+  async function toggleArchive() {
+    if (!project) return;
+    setMoreMenuOpen(false);
+    const nextArchived = !project.plan.archived;
+    try {
+      const next = await updateVideoProjectMeta(enterpriseId, project.id, {
+        archived: nextArchived,
+      });
+      applyProject(next);
+      notify(nextArchived ? '已归档该视频项目（可随时恢复）' : '已从归档恢复该项目', 'success');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : '操作失败', 'error');
     }
   }
 
@@ -159,7 +209,6 @@ export function VideoProjectStudio({
     try {
       const next = await startVideoRenderApi(enterpriseId, project.id);
       applyProject(next);
-      setRenderPreviewOpen(false);
       notify('已提交至 FFmpeg 制片引擎队列，完成后将自动归档成片与字幕', 'success');
     } catch (err) {
       notify(err instanceof Error ? err.message : '提交渲染失败', 'error');
@@ -233,15 +282,19 @@ export function VideoProjectStudio({
   const isJobRunning = Boolean(
     job && (job.status === 'queued' || job.status === 'running' || job.status === 'confirming'),
   );
+  const hasDelivery = job?.status === 'succeeded';
   const fps = project.plan.fps || 24;
   const totalFrames = (
     project.timeline?.clips ?? project.plan.shots.map((s) => ({ inFrame: 0, outFrame: s.frames }))
   ).reduce((a, c) => a + Math.max(1, c.outFrame - c.inFrame), 0);
   const totalSeconds = Number((totalFrames / fps).toFixed(1));
+  const missingShotCount = project.plan.shots.filter(
+    (s) => !project.files.some((f) => f.slot === s.slot && !f.dialogue),
+  ).length;
 
   return (
     <div className={`vs-root ${embedded ? 'is-embedded' : ''}`}>
-      {/* Streamlined 2-row header: title/spec/actions + underline sub-tabs */}
+      {/* Streamlined 2-row header */}
       <div className="vs-header">
         <div className="vs-head-row">
           <div className="vs-head-title-wrap">
@@ -252,18 +305,37 @@ export function VideoProjectStudio({
               onChange={(e) => setTitleDraft(e.target.value)}
               onBlur={() => void saveTitle()}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.currentTarget.blur();
-                }
+                if (e.key === 'Enter') e.currentTarget.blur();
               }}
               aria-label="视频项目标题"
             />
             <span className="vs-meta-inline">
               {project.format === 'landscape' ? '16:9' : '9:16'} · v{project.revision} · {project.plan.shots.length} 镜 · {totalSeconds}s
             </span>
+            {project.plan.archived && <span className="vs-pill-muted">已归档</span>}
           </div>
 
           <div className="vs-head-actions">
+            {project.sourceMode === 'text' && (
+              <button
+                type="button"
+                className="ui-btn ui-btn-sm ui-btn-primary"
+                onClick={() => void handleStartVisualMode()}
+              >
+                <Wand2 size={12} /> 开始配画面
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="wc-icon-toggle"
+              title="检查画面衔接（本地零费用）"
+              aria-label="检查画面衔接"
+              onClick={() => setReviewOpen(true)}
+            >
+              <Eye size={14} />
+            </button>
+
             <button
               type="button"
               className="wc-icon-toggle"
@@ -322,6 +394,15 @@ export function VideoProjectStudio({
                     type="button"
                     className="vs-more-item"
                     role="menuitem"
+                    onClick={() => void toggleArchive()}
+                  >
+                    {project.plan.archived ? <ArchiveRestore size={13} /> : <Archive size={13} />}
+                    <span>{project.plan.archived ? '恢复项目' : '归档项目'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="vs-more-item"
+                    role="menuitem"
                     onClick={() => {
                       setMoreMenuOpen(false);
                       void reload();
@@ -356,16 +437,17 @@ export function VideoProjectStudio({
             className={`vs-tab ${tab === 'board' ? 'is-active' : ''}`}
             onClick={() => setTab('board')}
           >
-            <Film size={12} /> 分镜与候选
+            <Film size={12} /> 分镜
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={tab === 'script'}
-            className={`vs-tab ${tab === 'script' ? 'is-active' : ''}`}
-            onClick={() => setTab('script')}
+            aria-selected={tab === 'director'}
+            className={`vs-tab ${tab === 'director' ? 'is-active' : ''}`}
+            onClick={() => setTab('director')}
           >
-            <Sparkles size={12} /> 剧本改稿
+            <Wand2 size={12} /> 导演补镜
+            {missingShotCount > 0 && <span className="vs-tab-badge">{missingShotCount}</span>}
           </button>
           <button
             type="button"
@@ -383,27 +465,68 @@ export function VideoProjectStudio({
             className={`vs-tab ${tab === 'timeline' ? 'is-active' : ''}`}
             onClick={() => setTab('timeline')}
           >
-            <Scissors size={12} /> 专业时间线
+            <Scissors size={12} /> 精剪台
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'canvas'}
+            className={`vs-tab ${tab === 'canvas' ? 'is-active' : ''}`}
+            onClick={() => setTab('canvas')}
+          >
+            <Network size={12} /> 画布
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'autofilm'}
+            className={`vs-tab ${tab === 'autofilm' ? 'is-active' : ''}`}
+            onClick={() => setTab('autofilm')}
+          >
+            <Clapperboard size={12} /> 智能成片
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'script'}
+            className={`vs-tab ${tab === 'script' ? 'is-active' : ''}`}
+            onClick={() => setTab('script')}
+          >
+            <Sparkles size={12} /> 改稿
+          </button>
+          {hasDelivery && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'delivery'}
+              className={`vs-tab ${tab === 'delivery' ? 'is-active' : ''}`}
+              onClick={() => setTab('delivery')}
+            >
+              <CheckCircle2 size={12} /> 成片交付
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Scrollable active studio view */}
+      {/* Scrollable active studio view (Delivery MP4 is mutually exclusive with storyboard editing) */}
       <div className="vs-body">
         {tab === 'board' && (
           <StoryboardPanel
             enterpriseId={enterpriseId}
             project={project}
+            focusSlot={focusSlot}
+            onFocusSlotChange={setFocusSlot}
+            onOpenDirectorTab={() => setTab('director')}
             onProjectChange={applyProject}
             onQuoteShot={onQuoteShot}
           />
         )}
-        {tab === 'script' && (
-          <ScriptRevisionPanel
+        {tab === 'director' && (
+          <DirectorAndBatchPanel
             enterpriseId={enterpriseId}
             project={project}
             onProjectChange={applyProject}
-            onOpenProject={onOpenProject}
+            onJumpToShot={jumpToShot}
           />
         )}
         {tab === 'audio' && (
@@ -420,35 +543,101 @@ export function VideoProjectStudio({
             onProjectChange={applyProject}
           />
         )}
+        {tab === 'canvas' && (
+          <CreativeCanvas
+            enterpriseId={enterpriseId}
+            project={project}
+            onProjectChange={applyProject}
+            onJumpToShot={jumpToShot}
+            onJumpToPrecision={() => setTab('timeline')}
+          />
+        )}
+        {tab === 'autofilm' && (
+          <AutoFilmAndRoughCutPanel
+            enterpriseId={enterpriseId}
+            project={project}
+            onProjectChange={applyProject}
+            onOpenTab={(nextTab) => setTab(nextTab)}
+          />
+        )}
+        {tab === 'script' && (
+          <ScriptRevisionPanel
+            enterpriseId={enterpriseId}
+            project={project}
+            onProjectChange={applyProject}
+            onOpenProject={onOpenProject}
+          />
+        )}
+        {tab === 'delivery' && hasDelivery && job && (
+          <div className="vs-delivery-stage">
+            <div className="row between wrap" style={{ gap: 8 }}>
+              <div className="row" style={{ gap: 8 }}>
+                <CheckCircle2 size={16} className="vs-status-ok" />
+                <strong style={{ fontSize: 14 }}>成片 MP4 已就绪（v{project.revision}）</strong>
+                {job.resultSizeBytes && (
+                  <span className="vs-meta-inline">
+                    {(job.resultSizeBytes / 1024 / 1024).toFixed(2)} MB
+                  </span>
+                )}
+              </div>
+              <div className="row wrap" style={{ gap: 6 }}>
+                <a
+                  href={videoRenderOutputUrl(enterpriseId, project.id, job.id, true)}
+                  className="ui-btn ui-btn-sm ui-btn-primary"
+                >
+                  <Download size={12} /> 下载 MP4
+                </a>
+                {project.audioSettings?.subtitles?.enabled && (
+                  <a
+                    href={videoSubtitleDownloadUrl(enterpriseId, project.id)}
+                    className="ui-btn ui-btn-sm"
+                  >
+                    <Download size={12} /> 下载 SRT 字幕
+                  </a>
+                )}
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-sm ui-btn-ghost"
+                  onClick={() => setTab('board')}
+                >
+                  返回继续编辑
+                </button>
+              </div>
+            </div>
+
+            <div className={`vs-delivery-player-wrap ${project.format === 'landscape' ? 'is-landscape' : 'is-portrait'}`}>
+              <video
+                controls
+                playsInline
+                preload="metadata"
+                src={videoRenderOutputUrl(enterpriseId, project.id, job.id)}
+                className="vs-delivery-video"
+              />
+            </div>
+
+            <div className="secondary" style={{ fontSize: 12 }}>
+              成片已自动归档至企业工作空间。如需外发至小红书、抖音或视频号，请下载 MP4 后人工发布，系统不会自动代发。
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Sticky bottom render dock */}
       <footer className="vs-render-dock">
-        {job?.status === 'succeeded' && renderPreviewOpen && (
-          <div className="vs-render-preview">
-            <video
-              controls
-              playsInline
-              preload="metadata"
-              src={videoRenderOutputUrl(enterpriseId, project.id, job.id)}
-              className="vs-video-player"
-            />
-          </div>
-        )}
-
         <div className="vs-render-bar">
           <div className="vs-render-status">
-            {job?.status === 'succeeded' ? (
+            {hasDelivery && job ? (
               <>
                 <span className="vs-status-ok">成片已就绪</span>
-                <button
-                  type="button"
-                  className="ui-btn ui-btn-sm ui-btn-ghost"
-                  onClick={() => setRenderPreviewOpen((v) => !v)}
-                >
-                  {renderPreviewOpen ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
-                  {renderPreviewOpen ? '收起预览' : '预览'}
-                </button>
+                {tab !== 'delivery' && (
+                  <button
+                    type="button"
+                    className="ui-btn ui-btn-sm ui-btn-ghost"
+                    onClick={() => setTab('delivery')}
+                  >
+                    <Play size={12} /> 查看成片
+                  </button>
+                )}
                 <a
                   href={videoRenderOutputUrl(enterpriseId, project.id, job.id, true)}
                   className="ui-btn ui-btn-sm ui-btn-ghost"
@@ -498,12 +687,22 @@ export function VideoProjectStudio({
                 disabled={rendering}
                 onClick={() => void handleStartRender()}
               >
-                <Play size={12} /> {rendering ? '提交中…' : '确认素材并合成 MP4'}
+                <Play size={12} /> {rendering ? '提交中…' : hasDelivery ? '重新合成 MP4' : '确认素材并合成 MP4'}
               </button>
             )}
           </div>
         </div>
       </footer>
+
+      <VisualReviewModal
+        open={reviewOpen}
+        enterpriseId={enterpriseId}
+        project={project}
+        report={reviewReport}
+        onReportChange={setReviewReport}
+        onJumpToShot={jumpToShot}
+        onClose={() => setReviewOpen(false)}
+      />
     </div>
   );
 }

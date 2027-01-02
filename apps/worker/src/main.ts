@@ -9,9 +9,11 @@ import {
   claimTaskLease,
   commitFencedCampaignPipelineOutputs,
   ensurePreviousMonthSettlement,
+  evaluateOperatingHubWatches,
   executeScheduledRevisitJob,
   failTaskLease,
   quarantineMemoriesByRevokedEvidence,
+  recoverDueOperatingHubCycles,
   recoverDueRevisitJobs,
   resolveEffectiveSkillsForRole,
   resolveRuntimeKnowledgeForRole,
@@ -37,6 +39,12 @@ const connectionOptions = {
 };
 
 const subscriber = new Redis({
+  host: config.redisHost,
+  port: config.redisPort,
+  password: config.redisPassword,
+});
+
+const publisher = new Redis({
   host: config.redisHost,
   port: config.redisPort,
   password: config.redisPassword,
@@ -378,6 +386,17 @@ void recoverDueRevisitJobs(dbHandle.db, `worker-${process.pid}`).catch((err) =>
   console.error('[worker] 经营重评启动补扫失败：', err),
 );
 
+// REQ-065 Phase 3: Independent idempotent cycle sweep for the new whitebox operating hub.
+const operatingHubSweepTimer = setInterval(() => {
+  void recoverDueOperatingHubCycles(dbHandle.db, `worker-${process.pid}`).catch((err) =>
+    console.error('[worker] 白盒经营中枢周期补扫失败：', err),
+  );
+}, 30_000);
+operatingHubSweepTimer.unref();
+void recoverDueOperatingHubCycles(dbHandle.db, `worker-${process.pid}`).catch((err) =>
+  console.error('[worker] 白盒经营中枢启动补扫失败：', err),
+);
+
 await dbHandle.pool.query('SELECT 1');
 await subscriber.subscribe(
   `${config.redisPrefix}:control:changed`,
@@ -473,9 +492,32 @@ const runAutoSettlementCheck = () => {
 const initialSettlementTimer = setTimeout(runAutoSettlementCheck, 10_000);
 const settlementInterval = setInterval(runAutoSettlementCheck, 3_600_000);
 
+// REQ-069: Patrol watching operating-hub nodes & auto-continuation goals every 15 minutes.
+const runOperatingHubPatrol = () => {
+  void evaluateOperatingHubWatches(dbHandle.db, { trigger: 'timer' })
+    .then(async (res) => {
+      if (res.briefingsCreated > 0 || res.wakeups.length > 0) {
+        console.log(
+          `[worker] 经营中枢巡检：检查 ${res.checkedWatchingNodes} 个观察节点，新增汇报 ${res.briefingsCreated} 条，待唤醒 ${res.wakeups.length} 项`,
+        );
+      }
+      for (const w of res.wakeups) {
+        await publisher.publish(
+          `${config.redisPrefix}:operating-hub:wakeup`,
+          JSON.stringify(w),
+        ).catch(() => undefined);
+      }
+    })
+    .catch((err) => console.error('[worker] 经营中枢定时巡检失败：', err));
+};
+const initialPatrolTimer = setTimeout(runOperatingHubPatrol, 30_000);
+const patrolInterval = setInterval(runOperatingHubPatrol, 15 * 60_000);
+
 async function shutdown() {
   clearTimeout(initialSettlementTimer);
   clearInterval(settlementInterval);
+  clearTimeout(initialPatrolTimer);
+  clearInterval(patrolInterval);
   await revisitWorker.close();
   await marketingWorker.close();
   await controlWorker.close();
@@ -483,6 +525,7 @@ async function shutdown() {
   await marketingQueue.close();
   await controlQueue.close();
   await subscriber.quit();
+  await publisher.quit();
   await dbHandle.close();
   process.exit(0);
 }

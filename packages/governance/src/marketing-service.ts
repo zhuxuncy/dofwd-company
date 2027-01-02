@@ -25,6 +25,9 @@ import {
   enterpriseProductProfiles,
   enterprises,
   evidenceItems,
+  governanceDecisions,
+  governanceLaunchItems,
+  governancePolicyRules,
   ledgerEntries,
   modelRequests,
   projects,
@@ -46,7 +49,11 @@ import {
   type RuleStop,
 } from './control-rules.js';
 import { appendAuditLog } from './control-service.js';
+import { computeCampaignCopySha256 } from './capability-service.js';
+import { ensureCampaignPublishDecision } from './decision-service.js';
 import { maskRevokedCitations } from './evidence-rules.js';
+import { evaluatePolicies } from './policy-rules.js';
+import { getAvailableApproverRolesInTx, toEvaluableRule } from './policy-service.js';
 import { validateLeaseOwnership } from './task-rules.js';
 import {
   computeCopyHash,
@@ -55,7 +62,7 @@ import {
   evaluateRevisionSubstantiveness,
 } from './marketing-rules.js';
 import { evaluatePublishGuardrails } from './publish-guard-rules.js';
-import { reserveBudget } from './quota-service.js';
+import { reserveBudgetInTx } from './quota-service.js';
 
 function toRuleActor(row: typeof actors.$inferSelect): RuleActor {
   return {
@@ -1226,66 +1233,202 @@ export async function publishCampaignAction(
   },
 ) {
   const now = input.now ?? new Date();
-  const [camp] = await db
-    .select()
-    .from(campaigns)
-    .where(and(eq(campaigns.id, input.campaignId), eq(campaigns.enterpriseId, input.enterpriseId)));
-  if (!camp) throw new DomainError('NOT_FOUND', '推广活动不存在', { operation: 'campaign.publish' });
 
-  const [enterprise] = await db
-    .select({ slug: enterprises.slug, name: enterprises.name })
-    .from(enterprises)
-    .where(eq(enterprises.id, input.enterpriseId));
-  if (!enterprise) throw new DomainError('NOT_FOUND', '企业不存在', { operation: 'campaign.publish' });
+  const txOutcome = await db.transaction(async (tx) => {
+    // Strict lock ordering shared with reserveBudgetInTx: enterprises -> projects -> campaigns.
+    const lockedEnterprise = await tx.execute(
+      sql`SELECT id, slug, name FROM enterprises WHERE id = ${input.enterpriseId} FOR UPDATE`,
+    );
+    const enterprise = lockedEnterprise.rows[0] as
+      | { id: string; slug: string; name: string }
+      | undefined;
+    if (!enterprise) {
+      throw new DomainError('NOT_FOUND', '企业不存在', { operation: 'campaign.publish' });
+    }
 
-  const stopRows = await db
-    .select()
-    .from(controlStops)
-    .where(and(eq(controlStops.enterpriseId, input.enterpriseId), eq(controlStops.active, true)));
-  const activeStop = isScopeStopped(stopRows.map(toRuleStop), camp.projectCode);
+    const [campPeek] = await tx
+      .select({ projectCode: campaigns.projectCode })
+      .from(campaigns)
+      .where(and(eq(campaigns.id, input.campaignId), eq(campaigns.enterpriseId, input.enterpriseId)))
+      .limit(1);
+    if (!campPeek) {
+      throw new DomainError('NOT_FOUND', '推广活动不存在', { operation: 'campaign.publish' });
+    }
 
-  let hasRevokedEvidence = false;
-  let evidenceFootnotes: string[] = [];
-  if (camp.citedEvidenceIds.length > 0) {
-    const evRows = await db
-      .select({ code: evidenceItems.code, title: evidenceItems.title, version: evidenceItems.version, status: evidenceItems.status })
-      .from(evidenceItems)
-      .where(and(eq(evidenceItems.enterpriseId, input.enterpriseId), inArray(evidenceItems.id, camp.citedEvidenceIds)));
-    hasRevokedEvidence = evRows.some((e) => e.status !== 'active');
-    evidenceFootnotes = evRows.map((e) => `[${e.code} v${e.version}] ${e.title}`);
-  }
+    await tx.execute(
+      sql`SELECT id FROM projects WHERE enterprise_id = ${input.enterpriseId} AND code = ${campPeek.projectCode} FOR UPDATE`,
+    );
+    await tx.execute(
+      sql`SELECT id FROM campaigns WHERE id = ${input.campaignId} AND enterprise_id = ${input.enterpriseId} FOR UPDATE`,
+    );
 
-  const eligibility = evaluatePublishEligibility({
-    status: camp.status as CampaignStatus,
-    vetoActive: camp.vetoActive,
-    hasRevokedEvidence,
-    activeStopReason: activeStop?.reason ?? null,
-  });
-  if (!eligibility.ok) {
-    throw new DomainError(eligibility.code ?? 'CONFLICT', eligibility.reason ?? '禁止发布', {
-      operation: 'campaign.publish',
-    });
-  }
+    const [camp] = await tx
+      .select()
+      .from(campaigns)
+      .where(and(eq(campaigns.id, input.campaignId), eq(campaigns.enterpriseId, input.enterpriseId)))
+      .limit(1);
+    if (!camp) {
+      throw new DomainError('NOT_FOUND', '推广活动不存在', { operation: 'campaign.publish' });
+    }
 
-  // Reserve campaign budget idempotently before emitting any external/channel action.
-  const budgetRes = await reserveBudget(db, {
-    enterpriseId: input.enterpriseId,
-    projectCode: camp.projectCode,
-    taskKey: `campaign:${camp.id}:publish`,
-    units: camp.budgetUnits,
-    reason: `推广活动 ${camp.slug} 发布预占`,
-    createdById: input.userId,
-  });
-
-  return db.transaction(async (tx) => {
+    // Idempotent replay before checking mutable gates or reserving budget again.
     const actionKey = `campaign:${camp.id}:v${camp.revisionNo}:${camp.adapterMode}`;
     const [existingAction] = await tx
       .select()
       .from(channelActions)
       .where(and(eq(channelActions.enterpriseId, input.enterpriseId), eq(channelActions.actionKey, actionKey)));
     if (existingAction) {
-      return { action: existingAction, campaign: camp, idempotent: true };
+      return { kind: 'ok' as const, action: existingAction, campaign: camp, idempotent: true };
     }
+
+    const stopRows = await tx
+      .select()
+      .from(controlStops)
+      .where(and(eq(controlStops.enterpriseId, input.enterpriseId), eq(controlStops.active, true)));
+    const activeStop = isScopeStopped(stopRows.map(toRuleStop), camp.projectCode);
+
+    let hasRevokedEvidence = false;
+    let evidenceFootnotes: string[] = [];
+    if (camp.citedEvidenceIds.length > 0) {
+      const evRows = await tx
+        .select({
+          code: evidenceItems.code,
+          title: evidenceItems.title,
+          version: evidenceItems.version,
+          status: evidenceItems.status,
+        })
+        .from(evidenceItems)
+        .where(
+          and(
+            eq(evidenceItems.enterpriseId, input.enterpriseId),
+            inArray(evidenceItems.id, camp.citedEvidenceIds),
+          ),
+        );
+      hasRevokedEvidence = evRows.some((e) => e.status !== 'active');
+      evidenceFootnotes = evRows.map((e) => `[${e.code} v${e.version}] ${e.title}`);
+    }
+
+    const eligibility = evaluatePublishEligibility({
+      status: camp.status as CampaignStatus,
+      vetoActive: camp.vetoActive,
+      hasRevokedEvidence,
+      activeStopReason: activeStop?.reason ?? null,
+    });
+    if (!eligibility.ok) {
+      throw new DomainError(eligibility.code ?? 'CONFLICT', eligibility.reason ?? '禁止发布', {
+        operation: 'campaign.publish',
+      });
+    }
+
+    // REQ-074 (T5): Enforce active enterprise governance rules inside the exact same transaction
+    // BEFORE reserving any budget or emitting any channel action.
+    // Enterprises with zero active rules preserve 100% legacy behavior.
+    const activeRuleRows = await tx
+      .select()
+      .from(governancePolicyRules)
+      .where(
+        and(
+          eq(governancePolicyRules.enterpriseId, input.enterpriseId),
+          eq(governancePolicyRules.status, 'active'),
+          eq(governancePolicyRules.action, 'campaign_publish'),
+        ),
+      );
+    if (activeRuleRows.length > 0) {
+      const [launchItem] = await tx
+        .select()
+        .from(governanceLaunchItems)
+        .where(
+          and(
+            eq(governanceLaunchItems.enterpriseId, input.enterpriseId),
+            eq(governanceLaunchItems.campaignId, camp.id),
+          ),
+        )
+        .limit(1);
+
+      const decisionRows = await tx
+        .select({
+          requirementKey: governanceDecisions.requirementKey,
+          status: governanceDecisions.status,
+        })
+        .from(governanceDecisions)
+        .where(
+          and(
+            eq(governanceDecisions.enterpriseId, input.enterpriseId),
+            eq(governanceDecisions.targetType, 'campaign_publish'),
+            eq(governanceDecisions.targetId, camp.id),
+            eq(governanceDecisions.targetRevision, camp.revisionNo),
+            eq(governanceDecisions.action, 'campaign_publish'),
+          ),
+        );
+
+      const availableApproverRoles = await getAvailableApproverRolesInTx(tx, input.enterpriseId);
+      const mats = launchItem?.materialsStatusJson ?? {};
+      const providedMaterials = (['price', 'inventory', 'risk'] as const).filter(
+        (m) => mats[m] === true,
+      );
+      const approvedKeys = decisionRows
+        .filter((d) => d.status === 'approved')
+        .map((d) => d.requirementKey);
+      const rejectedKeys = decisionRows
+        .filter((d) => d.status === 'rejected')
+        .map((d) => d.requirementKey);
+
+      const evaluation = evaluatePolicies(
+        {
+          enterpriseId: input.enterpriseId,
+          action: 'campaign_publish',
+          launchClass: launchItem?.launchClass ?? 'unclassified',
+          itemCreatedAt: camp.createdAt,
+          activeStopReason: activeStop?.reason ?? null,
+          availableApproverRoles,
+        },
+        activeRuleRows.map(toEvaluableRule),
+        {
+          providedMaterials,
+          hasMeetingSummary: Boolean(launchItem?.meetingSummary?.trim()),
+          approvedKeys,
+          rejectedKeys,
+        },
+      );
+
+      if (evaluation.outcome === 'WAIT_APPROVAL') {
+        const missingReq = evaluation.missingApprovalKeys[0]!;
+        return {
+          kind: 'wait_approval' as const,
+          campaignId: camp.id,
+          campaignRevision: camp.revisionNo,
+          campaignTitle: camp.title,
+          requirementKey: missingReq.requirementKey,
+          requiredApproverRole: missingReq.approverRole,
+          evaluation,
+        };
+      }
+
+      if (evaluation.outcome !== 'ALLOW') {
+        throw new DomainError('CONFLICT', evaluation.message, {
+          operation: 'campaign.publish',
+          details: {
+            outcome: evaluation.outcome,
+            reasonCode: evaluation.reasonCode,
+            campaignRevision: camp.revisionNo,
+            matchedRules: evaluation.matchedRules,
+            missingMaterials: evaluation.missingMaterials,
+            missingMeetingSummary: evaluation.missingMeetingSummary,
+            cyclePaths: evaluation.cyclePaths,
+          },
+        });
+      }
+    }
+
+    // Reserve campaign budget atomically inside this same transaction.
+    const budgetRes = await reserveBudgetInTx(tx, {
+      enterpriseId: input.enterpriseId,
+      projectCode: camp.projectCode,
+      taskKey: `campaign:${camp.id}:publish`,
+      units: camp.budgetUnits,
+      reason: `推广活动 ${camp.slug} 发布预占`,
+      createdById: input.userId,
+    });
 
     const landingPath = `/p/${enterprise.slug}/${camp.slug}`;
     const utmUrl = `${landingPath}?utm_source=${encodeURIComponent(camp.channel)}&utm_medium=${encodeURIComponent(camp.adapterMode)}&utm_campaign=${encodeURIComponent(camp.slug)}`;
@@ -1369,8 +1512,41 @@ export async function publishCampaignAction(
       metadata: { campaignId: camp.id, adapterMode: camp.adapterMode, budgetUnits: camp.budgetUnits },
     });
 
-    return { action, campaign: updatedCampaign, idempotent: false };
+    return { kind: 'ok' as const, action, campaign: updatedCampaign, idempotent: false };
   });
+
+  if (txOutcome.kind === 'wait_approval') {
+    const decision = await ensureCampaignPublishDecision(db, {
+      enterpriseId: input.enterpriseId,
+      campaignId: txOutcome.campaignId,
+      campaignRevision: txOutcome.campaignRevision,
+      campaignTitle: txOutcome.campaignTitle,
+      requirementKey: txOutcome.requirementKey,
+      requiredApproverRole: txOutcome.requiredApproverRole,
+      matchedRuleRefs: txOutcome.evaluation.matchedRules,
+      reason: txOutcome.evaluation.message,
+      proposal: `批准「${txOutcome.campaignTitle}」V${txOutcome.campaignRevision} 通过治理规则放行检查，之后可重新触发发布。`,
+      waitingImpact: '正式发布与预算预占均已拦截，备稿、修订与内部核验不受影响。',
+      createdByUserId: input.userId,
+    });
+
+    throw new DomainError('CONFLICT', txOutcome.evaluation.message, {
+      operation: 'campaign.publish',
+      details: {
+        outcome: txOutcome.evaluation.outcome,
+        reasonCode: txOutcome.evaluation.reasonCode,
+        decisionId: decision.id,
+        campaignRevision: txOutcome.campaignRevision,
+        matchedRules: txOutcome.evaluation.matchedRules,
+      },
+    });
+  }
+
+  return {
+    action: txOutcome.action,
+    campaign: txOutcome.campaign,
+    idempotent: txOutcome.idempotent,
+  };
 }
 
 export async function backfillManualAction(
@@ -2790,6 +2966,7 @@ export async function advanceCampaignCreationStage(
     const now = new Date();
     let nextStage: CreationStage = camp.creationStage ?? 'brief';
     let nextStoryboard: VisualStoryboardSpec | null = camp.visualStoryboardJson ?? null;
+    let nextApprovedCopySha256: string | undefined;
 
     if (input.step === 'confirm_copy') {
       if (!camp.copyHeadline?.trim() || !camp.copyBody?.trim()) {
@@ -2798,6 +2975,7 @@ export async function advanceCampaignCreationStage(
         });
       }
       nextStage = 'copy_approved';
+      nextApprovedCopySha256 = computeCampaignCopySha256(camp.copyHeadline, camp.copyBody);
     } else if (input.step === 'confirm_storyboard') {
       if (!nextStoryboard || nextStoryboard.slots.length === 0) {
         throw new DomainError('VALIDATION_ERROR', '尚未保存图片组企划表，无法确认进入出图阶段', {
@@ -2818,12 +2996,16 @@ export async function advanceCampaignCreationStage(
         };
       }
       nextStage = nextStoryboard ? 'storyboard_approved' : 'copy_approved';
+      if (camp.copyHeadline?.trim() && camp.copyBody?.trim()) {
+        nextApprovedCopySha256 = computeCampaignCopySha256(camp.copyHeadline, camp.copyBody);
+      }
     }
 
     const [updated] = await tx
       .update(campaigns)
       .set({
         creationStage: nextStage,
+        ...(nextApprovedCopySha256 !== undefined ? { approvedCopySha256: nextApprovedCopySha256 } : {}),
         ...(nextStoryboard !== null ? { visualStoryboardJson: nextStoryboard } : {}),
         updatedAt: now,
       })

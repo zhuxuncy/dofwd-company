@@ -99,6 +99,112 @@ export interface RenderSkillMarkdownInput {
   version?: number;
 }
 
+export interface RenderDshSkillMarkdownInput extends RenderSkillMarkdownInput {
+  dshName: string;
+}
+
+export const DSH_SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const MAX_DSH_SKILL_NAME_LENGTH = 64;
+
+/**
+ * Validates whether a skill invocation name complies with DSH's kebab-case grammar.
+ */
+export function isValidDshSkillName(name: string): boolean {
+  return name.length > 0 && name.length <= MAX_DSH_SKILL_NAME_LENGTH && DSH_SKILL_NAME_RE.test(name);
+}
+
+/**
+ * Pure JS deterministic FNV-1a 32-bit hash formatted as 8 lowercase hex chars.
+ * Kept dependency-free because `@dofwd-company/contracts` is shared with the browser.
+ */
+function fnv1aHex8(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * Maps a business skillKey (e.g. `content.xiaohongshu_note`) to a DSH-compatible
+ * lowercase kebab-case invocation name (`content-xiaohongshu-note`).
+ */
+export function skillKeyToDshName(skillKey: string): string {
+  const cleaned = skillKey
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (!cleaned) {
+    return `skill-${fnv1aHex8(skillKey)}`;
+  }
+  if (cleaned.length <= MAX_DSH_SKILL_NAME_LENGTH) {
+    return cleaned;
+  }
+  const truncated = cleaned.slice(0, MAX_DSH_SKILL_NAME_LENGTH).replace(/-+$/g, '');
+  return truncated || `skill-${fnv1aHex8(skillKey)}`;
+}
+
+export interface ResolvedDshSkillInvocationName<T extends { skillKey: string; source?: string }> {
+  item: T;
+  dshName: string;
+  baseSlug: string;
+  collision: boolean;
+}
+
+/**
+ * Assigns unique, deterministic DSH invocation names within a role skill set.
+ * Official skills (`source !== 'custom'`) claim their canonical slug before custom skills,
+ * preventing custom entries from shadowing built-in tool names.
+ */
+export function resolveDshSkillInvocationNames<T extends { skillKey: string; source?: string }>(
+  skills: readonly T[],
+): Array<ResolvedDshSkillInvocationName<T>> {
+  const ordered = skills
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => {
+      const aCustom = a.item.source === 'custom' ? 1 : 0;
+      const bCustom = b.item.source === 'custom' ? 1 : 0;
+      if (aCustom !== bCustom) return aCustom - bCustom;
+      if (a.item.skillKey !== b.item.skillKey) {
+        return a.item.skillKey < b.item.skillKey ? -1 : 1;
+      }
+      return a.index - b.index;
+    });
+
+  const used = new Set<string>();
+  const resolved = new Array<ResolvedDshSkillInvocationName<T>>(skills.length);
+
+  for (const entry of ordered) {
+    const baseSlug = skillKeyToDshName(entry.item.skillKey);
+    let dshName = baseSlug;
+    let collision = false;
+
+    if (used.has(baseSlug)) {
+      collision = true;
+      const prefix =
+        baseSlug.slice(0, MAX_DSH_SKILL_NAME_LENGTH - 9).replace(/-+$/g, '') || 'skill';
+      const hashedBase = `${prefix}-${fnv1aHex8(entry.item.skillKey)}`;
+      dshName = hashedBase;
+      let counter = 2;
+      while (used.has(dshName)) {
+        const suffix = `-${counter}`;
+        const numberedPrefix =
+          hashedBase.slice(0, MAX_DSH_SKILL_NAME_LENGTH - suffix.length).replace(/-+$/g, '') ||
+          'skill';
+        dshName = `${numberedPrefix}${suffix}`;
+        counter += 1;
+      }
+    }
+
+    used.add(dshName);
+    resolved[entry.index] = { item: entry.item, dshName, baseSlug, collision };
+  }
+
+  return resolved;
+}
+
 export function getSkillFileMimeType(extension: string): string {
   return EXT_MIME_MAP[extension.toLowerCase()] ?? 'text/plain; charset=utf-8';
 }
@@ -425,6 +531,59 @@ export function renderSkillMarkdown(input: RenderSkillMarkdownInput): string {
     `skill_key: ${formatYamlScalar(input.skillKey)}`,
     `role: ${input.roleKey}`,
     `description: ${formatYamlScalar(input.triggerHint ?? '')}`,
+    `default_enabled: ${input.defaultEnabled === false ? 'false' : 'true'}`,
+    `version: ${input.version ?? 1}`,
+  ];
+
+  if (input.outputFormat?.trim()) {
+    lines.push(`output_format: ${formatYamlScalar(input.outputFormat)}`);
+  }
+
+  const guards = (input.guardChecklist ?? []).map((g) => g.trim()).filter(Boolean);
+  if (guards.length > 0) {
+    lines.push('guards:');
+    for (const guard of guards) {
+      lines.push(`  - ${formatYamlScalar(guard)}`);
+    }
+  } else {
+    lines.push('guards: []');
+  }
+
+  lines.push('---', '', input.instructions.trim(), '');
+  return lines.join('\n');
+}
+
+/**
+ * Renders a DSH-compatible `SKILL.md` for `@deepseek-ai/dsh-skill-filesystem`.
+ * Uses the validated kebab-case `dshName` as `name`, keeps `display_name` and `skill_key`
+ * for traceability, and guarantees a non-empty `description` so DSH never drops the file.
+ */
+export function renderDshSkillMarkdown(input: RenderDshSkillMarkdownInput): string {
+  if (!isValidDshSkillName(input.dshName)) {
+    throw new DomainError(
+      'VALIDATION_ERROR',
+      `DSH 技能调用名不合法：${input.dshName}（仅允许小写字母、数字和分段连字符，最长 ${MAX_DSH_SKILL_NAME_LENGTH} 字符）`,
+      { operation: 'skill.dsh.render', field: 'dshName' },
+    );
+  }
+
+  const displayName = input.name.trim();
+  const hint = (input.triggerHint ?? '').trim();
+  const dshDescription = hint
+    ? displayName && !hint.startsWith(displayName)
+      ? `${displayName}：${hint}`
+      : hint
+    : displayName
+      ? `${displayName}（${input.skillKey}）`
+      : input.skillKey;
+
+  const lines: string[] = [
+    '---',
+    `name: ${input.dshName}`,
+    `display_name: ${formatYamlScalar(displayName || input.dshName)}`,
+    `skill_key: ${formatYamlScalar(input.skillKey)}`,
+    `role: ${input.roleKey}`,
+    `description: ${formatYamlScalar(dshDescription)}`,
     `default_enabled: ${input.defaultEnabled === false ? 'false' : 'true'}`,
     `version: ${input.version ?? 1}`,
   ];

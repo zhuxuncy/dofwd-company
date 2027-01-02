@@ -57,7 +57,17 @@ export interface WorkbenchEditPatch {
     campaignAssetId?: string | null;
   }>;
   order?: string[];
-  trim?: Array<{ slot: string; inFrame?: number; outFrame?: number; startSeconds?: number; endSeconds?: number }>;
+  trim?: Array<{
+    slot: string;
+    inFrame?: number;
+    outFrame?: number;
+    startSeconds?: number;
+    endSeconds?: number;
+    sourceVideo?: boolean;
+    keepAudio?: boolean;
+  }>;
+  layers?: VideoTimelineData['layers'] | null;
+  transition?: VideoTimelineData['transition'] | null;
   fitDialogue?: { tailFrames: number };
   dialogue?:
     | Array<{
@@ -635,14 +645,69 @@ async function computeEditedState(
           : t.endSeconds !== undefined
             ? clip.outFrame - Math.round(t.endSeconds * fps)
             : clip.outFrame;
-      if (nextIn < 0 || nextOut > shot.frames || nextOut <= nextIn) {
+      const isSourceVideo = t.sourceVideo !== undefined ? Boolean(t.sourceVideo) : Boolean(clip.sourceVideo);
+      if (nextIn < 0 || (!isSourceVideo && nextOut > shot.frames) || nextOut <= nextIn) {
         throw new DomainError('VALIDATION_ERROR', `${t.slot} 裁剪区间越界或为空（[${nextIn}, ${nextOut}) / ${shot.frames} 帧）`, {
           operation: 'video.edit.trim',
         });
       }
       clip.inFrame = nextIn;
       clip.outFrame = nextOut;
+      if (t.sourceVideo !== undefined) {
+        if (t.sourceVideo) clip.sourceVideo = true;
+        else delete clip.sourceVideo;
+      }
+      if (t.keepAudio !== undefined) {
+        if (t.keepAudio && clip.sourceVideo) clip.keepAudio = true;
+        else delete clip.keepAudio;
+      }
       summary.push(`裁剪 ${t.slot} 为 ${nextIn}–${nextOut} 帧`);
+    }
+  }
+
+  // 4b. Overlay / PiP layers
+  if (patch.layers !== undefined) {
+    if (patch.layers === null || patch.layers.length === 0) {
+      delete timeline.layers;
+      summary.push('清空画中画叠加图层');
+    } else {
+      const validSlots = new Set(plan.shots.map((s) => s.slot));
+      for (const layer of patch.layers) {
+        if (!validSlots.has(layer.slot) || !validSlots.has(layer.sourceSlot)) {
+          throw new DomainError('VALIDATION_ERROR', '画中画图层只能引用本稿镜头槽位', {
+            operation: 'video.edit.layers',
+          });
+        }
+        if (layer.startFrame < 0 || layer.endFrame <= layer.startFrame || !layer.keys?.length) {
+          throw new DomainError('VALIDATION_ERROR', `${layer.slot} 画中画区间或关键帧不合法`, {
+            operation: 'video.edit.layers',
+          });
+        }
+      }
+      timeline.layers = structuredClone(patch.layers);
+      summary.push(`更新画中画/叠加图层（${patch.layers.length} 个）`);
+    }
+  }
+
+  // 4c. Fade transitions between shots
+  if (patch.transition !== undefined) {
+    if (patch.transition === null) {
+      delete timeline.transition;
+      summary.push('关闭镜头转场');
+    } else {
+      const { color, frames } = patch.transition;
+      if ((color !== 'black' && color !== 'white') || !Number.isInteger(frames) || frames < 2 || frames > 48) {
+        throw new DomainError('VALIDATION_ERROR', '转场需选择淡黑或淡白，帧数在 2–48 之间', {
+          operation: 'video.edit.transition',
+        });
+      }
+      if (timeline.clips.length < 2) {
+        throw new DomainError('VALIDATION_ERROR', '至少需要 2 个镜头才能启用转场', {
+          operation: 'video.edit.transition',
+        });
+      }
+      timeline.transition = { color, frames };
+      summary.push(`启用${color === 'white' ? '淡白' : '淡黑'}转场（${frames} 帧）`);
     }
   }
 

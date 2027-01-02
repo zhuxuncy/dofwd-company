@@ -8,6 +8,7 @@ import {
   type ProjectRecord,
 } from '../../api/client';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { AppCheckbox, AppDatePicker } from '../../components/form';
 import { ToolEmptyState } from '../../components/ToolPageShell';
 import { useToast } from '../../components/ToastProvider';
 import { hasPermission } from '../../lib/permissions';
@@ -223,15 +224,13 @@ export function ProjectsTab({
       </div>
 
       <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-        <label className="row" style={{ gap: 6, fontSize: 12.5, color: 'var(--fg-secondary)', cursor: 'pointer' }}>
-          <input
-            type="checkbox"
-            checked={showArchived}
-            style={{ width: 'auto' }}
-            onChange={(e) => setShowArchived(e.target.checked)}
-          />
-          显示已归档项目
-        </label>
+        <AppCheckbox
+          size="sm"
+          checked={showArchived}
+          onChange={setShowArchived}
+          label="显示已归档项目"
+          style={{ fontSize: 12.5, color: 'var(--fg-secondary)' }}
+        />
         {!hideInlineCreateButton && (
           <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" onClick={openCreate}>
             <Plus size={14} /> 新建项目
@@ -454,12 +453,10 @@ export function ProjectsTab({
                 </label>
                 <label className="ui-label">
                   截止日期
-                  <input
-                    className="ui-input"
-                    type="date"
+                  <AppDatePicker
                     required
                     value={deadline}
-                    onChange={(e) => setDeadline(e.target.value)}
+                    onChange={setDeadline}
                   />
                 </label>
               </div>
@@ -472,10 +469,13 @@ export function ProjectsTab({
                   onChange={(e) => setChannelsText(e.target.value)}
                 />
               </label>
-              <label className="row" style={{ fontSize: 'var(--text-caption)', color: 'var(--fg-secondary)' }}>
-                <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
-                项目当前处于启用状态
-              </label>
+              <AppCheckbox
+                size="sm"
+                checked={active}
+                onChange={setActive}
+                label="项目当前处于启用状态"
+                style={{ fontSize: 'var(--text-caption)', color: 'var(--fg-secondary)' }}
+              />
             </div>
 
             <div className="modal-footer">

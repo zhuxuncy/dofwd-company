@@ -120,6 +120,9 @@ export async function generateShotCandidate(
     providerId?: string;
     submissionId: string;
     firstFrameFileId?: string;
+    lastFrameFileId?: string;
+    directorHint?: string;
+    autoAdopt?: boolean;
     durationSeconds?: number;
   },
 ): Promise<{ project: HydratedVideoProject; candidateId: string }> {
@@ -128,6 +131,10 @@ export async function generateShotCandidate(
   const plan = row.planJson as unknown as VideoPlanData;
   const shot = plan.shots.find((s) => s.id === input.shotId || s.slot === input.shotId);
   if (!shot) throw new DomainError('NOT_FOUND', `镜头 ${input.shotId} 不存在`, { operation: 'video.shot.generate' });
+
+  const effectivePrompt = input.directorHint?.trim()
+    ? `${input.prompt.trim()}\n[视觉一致性参考] ${input.directorHint.trim()}`
+    : input.prompt.trim();
 
   let firstFrameBase64: string | undefined;
   let firstFrameMimeType: string | undefined;
@@ -151,7 +158,7 @@ export async function generateShotCandidate(
       campaignId: row.campaignId ?? undefined,
       requestId: input.submissionId,
       purpose: 'video_studio_shot_image',
-      prompt: input.prompt,
+      prompt: effectivePrompt,
       aspectRatio,
     });
     const buffer = Buffer.from(generated.imageBase64, 'base64');
@@ -160,7 +167,7 @@ export async function generateShotCandidate(
       project: row,
       itemType: 'visual_asset',
       title: `${row.title} · ${shot.slot} 分镜图`,
-      summary: input.prompt,
+      summary: effectivePrompt,
       filename: `${shot.slot}-${input.submissionId.slice(0, 8)}.${ext}`,
       mimeType: generated.mimeType,
       buffer,
@@ -183,7 +190,7 @@ export async function generateShotCandidate(
       campaignId: row.campaignId ?? undefined,
       requestId: input.submissionId,
       purpose: 'video_studio_shot_video',
-      prompt: input.prompt,
+      prompt: effectivePrompt,
       durationSeconds: input.durationSeconds ?? 5,
       firstFrameBase64,
       firstFrameMimeType,
@@ -194,7 +201,7 @@ export async function generateShotCandidate(
       project: row,
       itemType: 'visual_asset',
       title: `${row.title} · ${shot.slot} 视频片段`,
-      summary: input.prompt,
+      summary: effectivePrompt,
       filename: `${shot.slot}-${input.submissionId.slice(0, 8)}.mp4`,
       mimeType: generated.mimeType || 'video/mp4',
       buffer,
@@ -225,6 +232,23 @@ export async function generateShotCandidate(
       createdByUserId: actor.userId,
     })
     .returning();
+
+  // Optional autoAdopt for batch missing-shot fill: adopt immediately when slot has no visual file yet.
+  if (input.autoAdopt) {
+    const currentFiles = (row.filesJson as unknown as VideoProjectFile[]) ?? [];
+    const hasVisual = currentFiles.some((f) => f.slot === shot.slot && !f.dialogue);
+    if (!hasVisual) {
+      const nextFiles = [...currentFiles.filter((f) => f.slot !== shot.slot), savedFile];
+      await db
+        .update(videoProjects)
+        .set({
+          filesJson: nextFiles as unknown as Array<Record<string, unknown>>,
+          revision: row.revision + 1,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(videoProjects.id, projectId), eq(videoProjects.enterpriseId, actor.enterpriseId)));
+    }
+  }
 
   const project = await hydrateVideoProject(db, actor, projectId);
   return { project, candidateId: cand?.id ?? '' };

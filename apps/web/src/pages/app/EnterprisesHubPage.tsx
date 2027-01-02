@@ -72,7 +72,7 @@ export function EnterprisesHubPage({
       if (action === 'accept') {
         notify('已接受邀请并加入该公司', 'success');
         await onRefresh?.();
-        navigate(`/app/c/${res.enterpriseId}`);
+        navigate(`/app/c/${res.enterpriseId}/operating`);
       } else {
         notify('已拒绝该邀请', 'info');
       }
@@ -340,10 +340,11 @@ export function EnterprisesHubPage({
                       ? `待拍板 ${pendingCount}`
                       : '运行正常';
                 const base = `/app/c/${ent.id}`;
+                const homeUrl = `${base}/operating`;
 
                 return (
                   <article key={ent.id} className="hub-company-card">
-                    <Link to={base} className="hub-card-cover" aria-label={`进入 ${ent.name} 工作台`}>
+                    <Link to={homeUrl} className="hub-card-cover" aria-label={`进入 ${ent.name} AI 公司`}>
                       <img src={COMPANY_COVER_MAP[ent.template]} alt="" className="hub-card-cover-img" />
                       <span className={`hub-cover-status hub-status-pill ${statusClass}`}>{statusText}</span>
                     </Link>
@@ -354,7 +355,7 @@ export function EnterprisesHubPage({
                           <CompanyEmblem template={ent.template} size={42} logoUrl={ent.logoUrl} />
                         </span>
                         <div className="hub-company-identity">
-                          <Link to={base} className="hub-company-name" title={ent.name}>
+                          <Link to={homeUrl} className="hub-company-name" title={ent.name}>
                             {ent.name}
                           </Link>
                           <span className="hub-company-type">{info?.title ?? ent.template}</span>
@@ -390,18 +391,18 @@ export function EnterprisesHubPage({
 
                       <div className="hub-card-foot">
                         <div className="hub-quick-links">
-                          <Link to={`${base}/campaigns`} className="hub-quick-link">
-                            推广活动
+                          <Link to={`${base}/works`} className="hub-quick-link">
+                            作品与资料
                           </Link>
-                          <Link to={`${base}/analytics`} className="hub-quick-link">
-                            数据复盘
+                          <Link to={`${base}/works?tab=channels`} className="hub-quick-link">
+                            渠道与效果
                           </Link>
-                          <Link to={`${base}/governance-hub`} className="hub-quick-link">
-                            团队与权限
+                          <Link to={`${base}/company-admin`} className="hub-quick-link">
+                            公司管理
                           </Link>
                         </div>
-                        <Link to={base} className="hub-enter-link">
-                          进入工作台 <ArrowRight size={13} />
+                        <Link to={homeUrl} className="hub-enter-link">
+                          进入 AI 公司 <ArrowRight size={13} />
                         </Link>
                       </div>
                     </div>

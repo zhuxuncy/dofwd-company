@@ -19,7 +19,7 @@ import {
   type KnowledgeDocRecord,
 } from '../../../api/client';
 import { CardGridSkeleton } from '../../../components/AppLoading';
-import { AppSelect } from '../../../components/AppSelect';
+import { AppCheckbox, AppSelect } from '../../../components/form';
 import { ConfirmModal } from '../../../components/ConfirmModal';
 import { DetailDrawer } from '../../../components/DetailDrawer';
 import { useToast } from '../../../components/ToastProvider';
@@ -500,14 +500,14 @@ export function KnowledgeBasePanel({
               <span className="tp-field-label">挂载给哪些 AI 员工（不选则对全部角色生效）</span>
               <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
                 {ROLE_OPTIONS.map((r) => (
-                  <label key={r.key} className="row-nowrap" style={{ gap: 5, fontSize: 12.5, cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={form.roleKeys.includes(r.key)}
-                      onChange={() => toggleFormRole(r.key)}
-                    />
-                    {r.label}
-                  </label>
+                  <AppCheckbox
+                    key={r.key}
+                    size="sm"
+                    checked={form.roleKeys.includes(r.key)}
+                    onChange={() => toggleFormRole(r.key)}
+                    label={r.label}
+                    style={{ fontSize: 12.5 }}
+                  />
                 ))}
               </div>
             </div>

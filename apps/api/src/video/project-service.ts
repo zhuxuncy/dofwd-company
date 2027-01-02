@@ -235,6 +235,7 @@ export async function listVisibleVideoProjects(
       stage: job?.stage ?? null,
       outputWorkspaceItemId: job?.outputWorkspaceItemId ?? null,
       previousProjectId: r.previousProjectId,
+      archived: Boolean(plan.archived),
       updatedAt: r.updatedAt.toISOString(),
       createdAt: r.createdAt.toISOString(),
     };
@@ -408,6 +409,10 @@ export async function updateVideoProjectMeta(
     title?: string;
     visibility?: 'private' | 'team';
     campaignId?: string | null;
+    sourceMode?: 'text' | 'library';
+    archived?: boolean;
+    director?: VideoPlanData['director'];
+    canvas?: VideoPlanData['canvas'];
     expectedRevision?: number;
   },
 ): Promise<HydratedVideoProject> {
@@ -428,12 +433,35 @@ export async function updateVideoProjectMeta(
     nextVisibility = 'team';
   }
 
+  const currentPlan = current.planJson as unknown as VideoPlanData;
+  const nextSourceMode = input.sourceMode ?? (current.sourceMode as 'text' | 'library');
+  let planMutated = false;
+  const nextPlan: VideoPlanData = { ...currentPlan };
+  if (input.sourceMode && input.sourceMode !== currentPlan.source) {
+    nextPlan.source = input.sourceMode;
+    planMutated = true;
+  }
+  if (input.archived !== undefined) {
+    nextPlan.archived = Boolean(input.archived);
+    planMutated = true;
+  }
+  if (input.director !== undefined) {
+    nextPlan.director = input.director;
+    planMutated = true;
+  }
+  if (input.canvas !== undefined) {
+    nextPlan.canvas = input.canvas;
+    planMutated = true;
+  }
+
   await db
     .update(videoProjects)
     .set({
       title: input.title?.trim() || current.title,
       visibility: nextVisibility,
       campaignId: nextCampaignId,
+      sourceMode: nextSourceMode,
+      ...(planMutated ? { planJson: nextPlan as unknown as Record<string, unknown> } : {}),
       updatedAt: new Date(),
     })
     .where(and(eq(videoProjects.id, projectId), eq(videoProjects.enterpriseId, actor.enterpriseId)));

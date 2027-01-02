@@ -21,6 +21,7 @@ import {
   type WebSearchVendorPreset,
 } from '../../api/client';
 import { CardGridSkeleton } from '../AppLoading';
+import { AppCheckbox } from '../form';
 import { useToast } from '../ToastProvider';
 import { ToolEmptyState } from '../ToolPageShell';
 import { ModelSelect, type ModelSelectOption } from './ModelSelect';
@@ -608,14 +609,13 @@ export function WebSearchSettingsPanel(props: WebSearchPanelProps) {
           )}
 
           <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-            <label className="row-nowrap" style={{ gap: 8, fontSize: 'var(--text-support)', cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={form.isDefault}
-                onChange={(e) => setForm((prev) => ({ ...prev, isDefault: e.target.checked }))}
-              />
-              <span>设为当前作用域默认搜索源</span>
-            </label>
+            <AppCheckbox
+              size="sm"
+              checked={form.isDefault}
+              onChange={(checked) => setForm((prev) => ({ ...prev, isDefault: checked }))}
+              label="设为当前作用域默认搜索源"
+              style={{ fontSize: 'var(--text-support)' }}
+            />
 
             <div className="row" style={{ gap: 8 }}>
               <button

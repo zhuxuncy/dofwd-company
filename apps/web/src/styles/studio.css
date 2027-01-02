@@ -260,8 +260,9 @@
   cursor: pointer;
 }
 
-.create-check-card input[type='checkbox'] {
-  margin-top: 3px;
+.create-check-card input[type='checkbox'],
+.create-check-card .app-checkbox-box {
+  margin-top: 2px;
   flex: none;
 }
 

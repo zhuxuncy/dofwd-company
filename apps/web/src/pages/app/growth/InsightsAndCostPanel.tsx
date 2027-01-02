@@ -21,7 +21,7 @@ import {
 } from '../../../api/client';
 import { DashboardSkeleton, InlineLoader, TableSkeleton } from '../../../components/AppLoading';
 import { AppPagination, useClientPagination } from '../../../components/AppPagination';
-import { AppSelect } from '../../../components/AppSelect';
+import { AppCheckbox, AppSelect } from '../../../components/form';
 import {
   ConversionFunnelChart,
   HorizontalBarChart,
@@ -1037,14 +1037,13 @@ export function InsightsAndCostPanel({
                 />
               </label>
             </div>
-            <label className="row" style={{ gap: 8, fontSize: 'var(--text-caption)' }}>
-              <input
-                type="checkbox"
-                checked={budgetModal.blockOnCap}
-                onChange={(e) => setBudgetModal({ ...budgetModal, blockOnCap: e.target.checked })}
-              />
-              达到硬上限时拦截新调用（返回 429），取消勾选则仅作提醒
-            </label>
+            <AppCheckbox
+              size="sm"
+              checked={budgetModal.blockOnCap}
+              onChange={(checked) => setBudgetModal({ ...budgetModal, blockOnCap: checked })}
+              label="达到硬上限时拦截新调用（返回 429），取消勾选则仅作提醒"
+              style={{ fontSize: 'var(--text-caption)' }}
+            />
             <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
               <button
                 type="button"

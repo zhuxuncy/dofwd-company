@@ -6,7 +6,7 @@ import { ProductionError } from "./director.ts";
 
 export type Workspace = { root: string; temp: string; signal?: AbortSignal };
 export type Artifact = { path: string; sha256: string; reused: boolean };
-export type Media = { path: string; demuxer: string; sha256: string };
+export type Media = { path: string; demuxer: string; sha256: string; channels?: 1 | 2 };
 
 export function digest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");

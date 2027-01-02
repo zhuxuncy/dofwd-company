@@ -1,13 +1,16 @@
-import { ProductionError, type Plan } from "./director.ts";
+import { ProductionError, type Plan, type Shot } from "./director.ts";
+import { audioFrames } from "./encoder.ts";
+import { readLayers, type VideoLayer } from "./video-layers.ts";
 
-type Clip = { slot: string; inFrame: number; outFrame: number };
+type Clip = Pick<Shot, "sourceVideo" | "keepAudio"> & { slot: string; inFrame: number; outFrame: number };
 export type AudioPoint={atMs:number;percent:number};
 export type GainTrack="original"|"dialogue"|"music";
 export type DialogueClip = {range?:{fromMs:number;toMs?:number};parts?:(AudioPoint & {gapMs:number})[];trimStartMs:number; trimEndMs:number; fadeInMs:number; fadeOutMs:number};
 type Dialogue = {slot:string; key:string; offsetFrames:number; characterMs?:number[]; characterEndMs?:number[]; caption?:string; clip?:DialogueClip};
 export type Mix = {keyframes?:Partial<Record<GainTrack,AudioPoint[]>>;originalPercent:number; dialoguePercent:number; musicPercent?:number; musicStartMs?:number; musicEndMs?:number; musicOffsetMs?:number; musicFadeInMs?:number; musicFadeOutMs?:number; duckPercent?:number};
 export type CaptionStyle={motion?:"line"|"fade";keyword?:string;position:"top"|"bottom";size:"small"|"medium"|"large";color:"white"|"gold"|"mint"};
-export type Timeline = { captionStyle?:CaptionStyle; version: 1; fps: number; clips: Clip[]; dialogue?:Dialogue[]; originalCaptions?:{start:number;end:number;text:string}[]; mix?:Mix };
+export type Transition={color:"black"|"white";frames:number};
+export type Timeline = { captionStyle?:CaptionStyle; version: 1; fps: number; clips: Clip[]; layers?:VideoLayer[]; dialogue?:Dialogue[]; originalCaptions?:{start:number;end:number;text:string}[]; mix?:Mix; transition?:Transition };
 export const isDialogueKey=(key:unknown):key is string=>typeof key==="string" && /^D[a-f0-9]{64}$/.test(key);
 
 function fields(value: unknown, names: string[]) {
@@ -118,6 +121,11 @@ function dialogueCues(value:unknown,plan:Plan,mix?:Mix):Dialogue[] {
 // Recompute absolute positions on confirmation and queue recovery. A line
 // must end before the next line in its shot, even if another shot is silent.
 export function dialogueSources(plan:Plan,timeline?:Timeline,materials:Record<string,string>={}) {
+  const cameraSound=plan.shots.some(shot=>shot.keepAudio);
+  if (cameraSound && (plan.audio || materials.audio))
+    throw new ProductionError("原片同期声和全片原声只能选择一种。");
+  if (cameraSound && timeline?.dialogue && !timeline.mix)
+    throw new ProductionError("同时使用原片同期声和对白时请先启用混音。");
   if (timeline?.originalCaptions&&!materials.audio&&!plan.audio) throw new ProductionError("原声字幕需要已确认的原声。");
   if (materials.music && !timeline?.mix) throw new ProductionError("背景音乐需要混音时间线。");
   if (!materials.music&&(timeline?.mix?.musicStartMs!==undefined||timeline?.mix?.musicEndMs!==undefined||
@@ -167,8 +175,41 @@ function readCaptionStyle(value:unknown):CaptionStyle {
   return {position,size,color,...(motion&&{motion}),...(keyword&&{keyword})};
 }
 
+function readCut(clip: unknown, remaining: Map<string, Shot>): Clip {
+  const { slot, inFrame, outFrame, sourceVideo, keepAudio } =
+    fields(clip, ["slot", "inFrame", "outFrame", "sourceVideo", "keepAudio"]);
+  if (typeof slot !== "string" || !remaining.has(slot))
+    throw new ProductionError("时间线中的镜头不存在或重复。");
+  if ((sourceVideo !== undefined && sourceVideo !== true) ||
+      (keepAudio !== undefined && (keepAudio !== true || !sourceVideo)))
+    throw new ProductionError(slot + " 的原片选段或同期声选项无效。");
+  if (typeof inFrame !== "number" || !Number.isSafeInteger(inFrame) || inFrame < 0 ||
+      typeof outFrame !== "number" || !Number.isSafeInteger(outFrame) || inFrame >= outFrame)
+    throw new ProductionError(slot + " 的入帧和出帧应为非负整数，且至少保留一帧。");
+  if (!sourceVideo && outFrame > remaining.get(slot)!.frames)
+    throw new ProductionError(slot + " 的入帧和出帧必须在原镜头内，且至少保留一帧。");
+  return { slot, inFrame, outFrame, ...(sourceVideo && { sourceVideo }), ...(keepAudio && { keepAudio }) };
+}
+
+function applyTransition(shots:Shot[],value:unknown):Transition {
+  const {color,frames}=fields(value,["color","frames"]);
+  if((color!=="black"&&color!=="white")||typeof frames!=="number"||!Number.isSafeInteger(frames)||frames<2)
+    throw new ProductionError("请选择淡黑或淡白，转场总帧数须为不小于 2 的整数。");
+  if(shots.length<2)throw new ProductionError("电影转场至少需要两个镜头。");
+  const out=Math.floor(frames/2);
+  shots.forEach((shot,index)=>{
+    const incoming=index>0?frames-out:0;
+    const outgoing=index<shots.length-1?out:0;
+    if(shot.frames<=incoming+outgoing)
+      throw new ProductionError(shot.id+" 的转场需至少保留一帧完整画面，请缩短转场或关闭。");
+    shot.fade={color,incoming,outgoing};
+  });
+  return {color,frames};
+}
+
 export function applyTimeline(original: Plan, value: unknown): { plan: Plan; timeline: Timeline } {
-  const { version, fps, clips, dialogue, mix, originalCaptions, captionStyle } = fields(value, ["version", "fps", "clips","dialogue","mix","originalCaptions","captionStyle"]);
+  const { version, fps, clips, layers, dialogue, mix, originalCaptions, captionStyle, transition } =
+    fields(value, ["version", "fps", "clips","layers","dialogue","mix","originalCaptions","captionStyle","transition"]);
   if (version !== 1 || fps !== original.fps) throw new ProductionError("时间线版本或帧率与分镜不符。");
   if (!Array.isArray(clips) || clips.length !== original.shots.length)
     throw new ProductionError("时间线应包含全部镜头，每镜一次。");
@@ -177,21 +218,23 @@ export function applyTimeline(original: Plan, value: unknown): { plan: Plan; tim
   const remaining = new Map(original.shots.map(shot => [shot.id, shot]));
   const timeline: Timeline = { version, fps, clips: [] };
   let frames = 0;
-  const shots = clips.map((clip: unknown) => {
-    const { slot, inFrame, outFrame } = fields(clip, ["slot", "inFrame", "outFrame"]);
-    const shot = typeof slot === "string" && remaining.get(slot);
-    if (!shot) throw new ProductionError("时间线中的镜头不存在或重复。");
-    if (typeof inFrame !== "number" || !Number.isSafeInteger(inFrame) || inFrame < 0 ||
-        typeof outFrame !== "number" || !Number.isSafeInteger(outFrame) || outFrame > shot.frames || inFrame >= outFrame)
-      throw new ProductionError(shot.id + " 的入帧和出帧必须在原镜头内，且至少保留一帧。");
-    remaining.delete(shot.id);
-    timeline.clips.push({ slot: shot.id, inFrame, outFrame });
+  const shots = clips.map((value: unknown) => {
+    const clip = readCut(value, remaining);
+    const { slot, inFrame, outFrame, ...options } = clip;
+    const shot = remaining.get(slot)!;
+    remaining.delete(slot);
+    timeline.clips.push(clip);
     const startFrame = frames;
     frames += outFrame - inFrame;
-    const trim = outFrame - inFrame === shot.frames ? undefined : { inFrame, sourceFrames: shot.frames };
-    return { ...shot, startFrame, frames: outFrame - inFrame, trim };
+    if (!Number.isSafeInteger(frames) || !Number.isSafeInteger(audioFrames(Math.max(frames, outFrame))))
+      throw new ProductionError(slot + " 的剪辑超出可精确表示的音频采样范围。");
+    const trim = clip.sourceVideo ? { inFrame } :
+      outFrame === shot.frames && inFrame === 0 ? undefined : { inFrame, sourceFrames: shot.frames };
+    return { ...shot, ...options, startFrame, frames: outFrame - inFrame, trim };
   });
   const plan={...original,shots,frames};
+  if (layers !== undefined) timeline.layers = readLayers(layers, plan);
+  if (transition !== undefined) timeline.transition = applyTransition(shots, transition);
   if (mix!==undefined) timeline.mix=readMix(mix,Math.round(frames*1000/plan.fps));
   if (dialogue!==undefined) timeline.dialogue=dialogueCues(dialogue,plan,timeline.mix);
   if (originalCaptions!==undefined) {

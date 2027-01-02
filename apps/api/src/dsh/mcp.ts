@@ -7,6 +7,7 @@ import {
   CREATIVE_ARCHETYPES,
   DomainError,
   getChannelCreationWorkflow,
+  inferCapabilityIdForChannel,
   normalizeAiRoleKey,
   PERMISSION_LABEL_MAP,
   productExploreInputSchema,
@@ -42,6 +43,7 @@ import {
   buildChatAttachmentObjectKey,
   attachWorkspaceFileRecord,
   buildWorkspaceFileObjectKey,
+  computeCampaignCopySha256,
   createCampaign,
   createCampaignAsset,
   createExperienceMemory,
@@ -49,7 +51,9 @@ import {
   createWorkspaceItem,
   evaluateCampaignEditAuthority,
   evaluateCampaignGuardrails,
+  evaluateOperatingHubWatches,
   findLatestOrLinkedCampaign,
+  resolveEnterpriseCapabilityPlan,
   resolveEnterpriseWebSearchPlan,
   getChannelDashboard,
   getCohortReviewReport,
@@ -75,6 +79,7 @@ import {
   searchActiveMemoriesForMcp,
   submitCampaignRevision,
   updateCampaignMetadataAndTags,
+  updateWorkspaceItemSharing,
   verifyDshGatewayToken,
   verifyEffectiveDutyAuthority,
   listVisibleEpisodes,
@@ -130,7 +135,15 @@ export interface McpToolDefinition {
 export interface CompanyMcpDeps {
   db: AppDatabase;
   dsh?: Pick<CompanyDshManager, 'listSessionImageAttachments' | 'readSessionImageAttachment'> &
-    Partial<Pick<CompanyDshManager, 'writeWorkspacePreviewFile'>>;
+    Partial<
+      Pick<
+        CompanyDshManager,
+        | 'writeWorkspacePreviewFile'
+        | 'createAndPromptSession'
+        | 'getSessionLatestTurnSummary'
+        | 'getSessionActivityFeed'
+      >
+    >;
   gateway: ModelGatewayClient;
   storage: StorageService;
   chatEvents: ChatEventBus;
@@ -981,6 +994,88 @@ const CONTENT_ONLY_EXTRA_TOOL_NAMES = new Set([
   'company_submit_campaign_deliverable',
 ]);
 
+/**
+ * Unified REQ-064 / REQ-072 pre-visual server guardrail for both `company_design_cards`
+ * and campaign-linked `company_generate_image`.
+ * `executionMode` is always server-derived from `roomKind` — never model-supplied.
+ */
+async function assertCampaignVisualCreationAllowed(
+  db: AppDatabase,
+  input: {
+    enterpriseId: string;
+    campaign: typeof campaigns.$inferSelect | null;
+    executionMode: 'interactive' | 'autonomous';
+    replaceAssetId?: string | null;
+    operation: string;
+  },
+): Promise<void> {
+  const { campaign: camp, executionMode, replaceAssetId, operation } = input;
+  if (!camp || executionMode === 'autonomous' || replaceAssetId) return;
+  const sb = camp.visualStoryboardJson;
+  if (sb?.autoRunAll) return;
+
+  const currentCopyHash =
+    camp.copyHeadline?.trim() || camp.copyBody?.trim()
+      ? computeCampaignCopySha256(camp.copyHeadline, camp.copyBody)
+      : null;
+
+  // Always invalidate stale copy approval whenever headline or body changed after confirm_copy.
+  if (camp.approvedCopySha256 && currentCopyHash && camp.approvedCopySha256 !== currentCopyHash) {
+    throw new DomainError(
+      'VALIDATION_ERROR',
+      '文案在确认后已发生变更，旧确认已失效。请先展示最新文案并重新确认（confirm_copy）后再出图或生图。',
+      { operation },
+    );
+  }
+
+  let confirmCopyBeforeVisual = false;
+  let confirmStoryboardBeforeVisual = Boolean(camp.creativeArchetype);
+  const capId = inferCapabilityIdForChannel(camp.channel);
+  if (capId) {
+    const plan = await resolveEnterpriseCapabilityPlan(db, {
+      enterpriseId: input.enterpriseId,
+      roleKey: 'role_a04',
+      capabilityId: capId,
+      channel: camp.channel,
+      projectCode: camp.projectCode,
+      needsNewVisual: true,
+      executionMode,
+      campaignId: camp.id,
+      copySha256: currentCopyHash,
+    });
+    if (plan.blocked) {
+      throw new DomainError('CONFLICT', plan.blockReason || '对应能力包当前不可用，已阻止出图', {
+        operation,
+      });
+    }
+    confirmCopyBeforeVisual = plan.effectivePolicy.confirmCopyBeforeVisual;
+    confirmStoryboardBeforeVisual = plan.effectivePolicy.confirmStoryboardBeforeVisual;
+  }
+
+  const stageAlreadyAtStoryboard =
+    camp.creationStage === 'storyboard_approved' || camp.creationStage === 'visuals_ready';
+
+  if (confirmCopyBeforeVisual && currentCopyHash && !stageAlreadyAtStoryboard) {
+    if (!camp.approvedCopySha256) {
+      throw new DomainError(
+        'VALIDATION_ERROR',
+        '当前能力包策略要求「制图前先确认文案」。请先由用户确认文案（confirm_copy），再调用出图或生图工具。',
+        { operation },
+      );
+    }
+  }
+
+  if (confirmStoryboardBeforeVisual && camp.creativeArchetype) {
+    if (!sb || sb.slots.length === 0 || !stageAlreadyAtStoryboard) {
+      throw new DomainError(
+        'VALIDATION_ERROR',
+        '该活动处于分步创作流程，请先确认文案并调用 company_save_visual_storyboard 确定整组图片叙事、张数与每张含义（或经用户明确要求一条龙后设为 autoRunAll: true），再调用出图工具。',
+        { operation },
+      );
+    }
+  }
+}
+
 function isContentOnlyTool(name: string): boolean {
   return VIDEO_STUDIO_TOOL_NAMES.has(name) || CONTENT_ONLY_EXTRA_TOOL_NAMES.has(name);
 }
@@ -1269,7 +1364,8 @@ export async function executeCompanyMcpTool(
       name === 'company_fetch_webpage' ||
       name === 'company_submit_advisory_opinion' ||
       name === 'company_submit_memory_candidate' ||
-      name === 'company_request_human_confirmation';
+      name === 'company_request_human_confirmation' ||
+      (actor.roleKey === 'role_a09' && name === 'company_submit_node_qa_review');
     if (!allowedForAdvisory) {
       throw new DomainError(
         'FORBIDDEN',
@@ -1665,7 +1761,9 @@ export async function executeCompanyMcpTool(
         userId: actor.userId,
         role: actor.role,
       });
-      if (actor.isGroupSession && item.visibility !== 'enterprise') {
+      const canReadLegacyOperatingItem =
+        actor.roomKind === 'operating_hub' && item.ownerUserId === actor.userId;
+      if (actor.isGroupSession && item.visibility !== 'enterprise' && !canReadLegacyOperatingItem) {
         throw new DomainError('FORBIDDEN', '群聊上下文禁止读取任何非全公司公开的私有或定向共享条目', {
           operation: 'dsh.mcp.workspace.read',
           field: 'visibility',
@@ -1723,7 +1821,25 @@ export async function executeCompanyMcpTool(
         content,
         tags,
       });
-      return { item: { id: item.id, title: item.title, visibility: item.visibility, itemType: item.itemType } };
+      // Operating-hub deliverables must be readable by downstream nodes and A09 QA.
+      const savedItem =
+        actor.roomKind === 'operating_hub'
+          ? await updateWorkspaceItemSharing(
+              deps.db,
+              actor.enterpriseId,
+              item.id,
+              { userId: actor.userId, role: actor.role },
+              { visibility: 'enterprise' },
+            )
+          : item;
+      return {
+        item: {
+          id: savedItem.id,
+          title: savedItem.title,
+          visibility: savedItem.visibility,
+          itemType: savedItem.itemType,
+        },
+      };
     }
 
     case 'company_create_campaign_draft': {
@@ -2520,6 +2636,13 @@ export async function executeCompanyMcpTool(
           ? Math.min(4, Math.max(1, Math.floor(args.count)))
           : 1;
       const camp = await findLatestOrLinkedCampaign(deps.db, actor.enterpriseId, requestedCampaignId);
+      const executionMode = actor.roomKind === 'operating_hub' ? 'autonomous' : 'interactive';
+      await assertCampaignVisualCreationAllowed(deps.db, {
+        enterpriseId: actor.enterpriseId,
+        campaign: camp,
+        executionMode,
+        operation: 'dsh.mcp.image',
+      });
 
       const dshChatImageReader = deps.dsh
         ? async (dshSessionId: string, attachmentId: string) => {
@@ -2914,21 +3037,15 @@ export async function executeCompanyMcpTool(
         dutyKey: 'copy',
         operation: 'dsh.mcp.cards',
       });
-      // Enforce 3-step creation workflow guardrail for new archetype-tracked campaigns (allow single-slot replaceAssetId & autoRunAll).
-      if (camp && camp.creativeArchetype && !parsed.data.replaceAssetId) {
-        const sb = camp.visualStoryboardJson;
-        const allowedStage =
-          camp.creationStage === 'storyboard_approved' ||
-          camp.creationStage === 'visuals_ready' ||
-          Boolean(sb?.autoRunAll);
-        if (!sb || sb.slots.length === 0 || !allowedStage) {
-          throw new DomainError(
-            'VALIDATION_ERROR',
-            '该活动处于分步创作流程，请先确认文案并调用 company_save_visual_storyboard 确定整组图片叙事、张数与每张含义（或经用户明确要求一条龙后设为 autoRunAll: true），再调用出图工具。',
-            { operation: 'dsh.mcp.cards' },
-          );
-        }
-      }
+      // Enforce unified REQ-064 / REQ-072 workflow & copy-hash guardrail (zero-trust executionMode).
+      const executionMode = actor.roomKind === 'operating_hub' ? 'autonomous' : 'interactive';
+      await assertCampaignVisualCreationAllowed(deps.db, {
+        enterpriseId: actor.enterpriseId,
+        campaign: camp,
+        executionMode,
+        replaceAssetId: parsed.data.replaceAssetId ?? null,
+        operation: 'dsh.mcp.cards',
+      });
       const slides = await renderAndPersistVisualCards({
         db: deps.db,
         storage: deps.storage,
@@ -3224,6 +3341,16 @@ export async function executeCompanyMcpTool(
         externalPostId: typeof args.externalPostId === 'string' ? args.externalPostId : undefined,
         notes: typeof args.notes === 'string' ? args.notes : undefined,
       });
+      void evaluateOperatingHubWatches(deps.db, {
+        enterpriseId: actor.enterpriseId,
+        trigger: 'publish_url',
+      })
+        .then(() =>
+          deps.chatEvents.publish(actor.enterpriseId, 'operating_hub.updated', {
+            reason: 'publish_url_backfilled',
+          }),
+        )
+        .catch(() => undefined);
       return {
         campaignId: updated.id,
         status: updated.status,

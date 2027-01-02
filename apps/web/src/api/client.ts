@@ -273,6 +273,7 @@ export interface DutyCoverageItem {
   version: number;
   name: string;
   independentKind: string | null;
+  optional?: boolean;
   status: 'active' | 'vacant' | 'conflict' | 'stopped';
   leadActorName: string | null;
   leadActorKind: 'human' | 'ai_agent' | null;
@@ -1606,6 +1607,7 @@ export interface ConfirmationGateRecord {
   requestedByUserId: string | null;
   actionType:
     | 'baseline_change_apply'
+    | 'capability_policy_apply'
     | 'campaign_approve'
     | 'campaign_reject'
     | 'campaign_publish'
@@ -1628,6 +1630,17 @@ export interface ConfirmationGateRecord {
     status: string;
     contentSha256: string;
     diffPreview: BaselineProposalDiffPreview;
+  };
+  capabilityProposalPreview?: {
+    proposalId: string;
+    capabilityId: string;
+    baseVersion: string;
+    expectedRevision: number;
+    title: string;
+    rationale: string;
+    status: string;
+    contentSha256: string;
+    diffPreview: CapabilityPolicyDiffPreview;
   };
   status: 'pending' | 'confirmed' | 'rejected' | 'expired';
   decidedByUserId: string | null;
@@ -2352,92 +2365,486 @@ export interface ProductAnalyticsDashboardResponse {
   recentRuns: ProductAnalyticsSyncRunRecord[];
 }
 
-/* --- REQ-047: Autonomous Operating Overview (Mandates / Reviews / Matters / Handovers) --- */
+/* --- REQ-065: Brand-new Whitebox Operating Hub --- */
 
-export interface OperatingMandateRecord {
+export type OperatingGoalStatus = 'active' | 'paused' | 'completed' | 'archived';
+export type OperatingControlMode = 'async_auto' | 'checkpoint' | 'step_approval';
+export type OperatingCycleStage = 'plan' | 'execute' | 'review' | 'adjust';
+export type OperatingCycleStatus = 'active' | 'paused' | 'completed' | 'cancelled';
+export type OperatingNodeKind =
+  | 'research'
+  | 'product_inspect'
+  | 'strategy'
+  | 'content_creation'
+  | 'publish_gate'
+  | 'data_review'
+  | 'custom';
+export type OperatingNodeStatus =
+  | 'pending'
+  | 'awaiting_human'
+  | 'running'
+  | 'watching'
+  | 'completed'
+  | 'needs_revision'
+  | 'skipped'
+  | 'failed';
+export type OperatingQaStatus = 'none' | 'pending' | 'approved' | 'rejected' | 'escalated';
+export type OperatingReviewVerdict = 'approved' | 'rejected' | 'escalated';
+export type OperatingBriefingKind =
+  | 'qa_review'
+  | 'gm_summary'
+  | 'watch_reminder'
+  | 'milestone_pulse'
+  | 'cycle_retro'
+  | 'anomaly_alert'
+  | 'cycle_auto_started';
+export type OperatingBriefingSeverity = 'info' | 'warn' | 'success' | 'danger';
+export type OperatingWatchType =
+  | 'await_publish_url'
+  | 'await_observation_window'
+  | 'await_channel_sync';
+
+export interface OperatingWatchCondition {
+  type?: OperatingWatchType;
+  campaignIds?: string[];
+  publishedAt?: string | null;
+  observationDays?: number;
+  milestonesSent?: string[];
+  reminderSentDays?: string[];
+  waitingReason?: string;
+}
+
+export interface OperatingNodeReviewRecord {
+  id: string;
+  enterpriseId: string;
+  goalId: string;
+  cycleId: string;
+  nodeId: string;
+  roundNo: number;
+  reviewerRoleKey: string;
+  verdict: OperatingReviewVerdict;
+  score: number | null;
+  findingsJson: string[];
+  revisionInstructions: string;
+  summary: string;
+  dshSessionId: string | null;
+  costRmb: number;
+  createdAt: string;
+}
+
+export interface OperatingCompanyBriefingRecord {
+  id: string;
+  enterpriseId: string;
+  goalId: string;
+  cycleId: string | null;
+  nodeId: string | null;
+  kind: OperatingBriefingKind;
+  authorRoleKey: string;
+  severity: OperatingBriefingSeverity;
+  title: string;
+  summary: string;
+  highlightsJson: string[];
+  actionRequired: boolean;
+  dedupeKey: string | null;
+  createdAt: string;
+}
+export type OperatingAnnotationStance = 'approve' | 'correct' | 'pause' | 'note';
+export type OperatingAnnotationStatus = 'open' | 'acknowledged' | 'applied';
+
+export interface OperatingGoalKpi {
+  metric: string;
+  target: string;
+  unit?: string;
+}
+
+export interface DutyCoverageHealthSummary {
+  coreActiveCount: number;
+  coreTotalCount: number;
+  coreVacantCount: number;
+  coreStoppedCount: number;
+  optionalEnabledCount: number;
+  optionalTotalCount: number;
+  activeStopCount: number;
+  hasCoreIssue: boolean;
+}
+
+export interface OperatingHubChannelAccountDigest {
+  id: string;
+  platform: string;
+  displayName: string;
+  accountHandle: string | null;
+  followers: number;
+  views: number;
+  engagements: number;
+  syncedContentCount: number;
+  lastSyncAt: string | null;
+  stale: boolean;
+}
+
+export interface OperatingHubPlatformDigest {
+  platform: string;
+  accountCount: number;
+  followers: number;
+  views: number;
+  engagements: number;
+  syncedContentCount: number;
+  lastSyncAt: string | null;
+}
+
+export interface OperatingHubDashboardResponse {
+  generatedAt: string;
+  channels: {
+    accountCount: number;
+    totalFollowers: number;
+    totalViews: number;
+    totalEngagements: number;
+    syncedContentCount: number;
+    lastSyncAt: string | null;
+    stale: boolean;
+    accounts: OperatingHubChannelAccountDigest[];
+    platforms: OperatingHubPlatformDigest[];
+  };
+  content: {
+    total: number;
+    draft: number;
+    inReview: number;
+    approved: number;
+    published: number;
+    recent30d: number;
+    byChannel: Array<{ channel: string; count: number; published: number }>;
+  };
+  productFunnel: {
+    connected: boolean;
+    sourceCount: number;
+    lastSyncAt: string | null;
+    summary: {
+      visitors: number;
+      downloadClicks: number;
+      newRegistrations: number;
+      firstActivated: number;
+      latestDau: number | null;
+      latestActivationRate7d: number | null;
+      snapshotDays: number;
+    } | null;
+  };
+  modelSpend: {
+    monthKey: string;
+    monthCostCny: number;
+    monthCostUsd: number;
+    monthRequestCount: number;
+    monthTotalTokens: number;
+    activeGoalCount: number;
+    activeBudgetCapRmb: number;
+    activeSpentRmb: number;
+  };
+  todos: {
+    awaitingHumanNodes: number;
+    openAnnotations: number;
+    pendingConfirmationGates: number;
+    pendingPublishCampaigns: number;
+    total: number;
+  };
+  governanceHealth: DutyCoverageHealthSummary;
+  liveWorkforce: {
+    runningItems: OperatingLiveWorkforceItem[];
+    watchingNodeCount: number;
+    producingCycleCount: number;
+    observingCycleCount: number;
+    nextPatrolAt: string | null;
+  };
+  pendingBossDecisions: OperatingPendingBossDecision[];
+  recentBriefings: OperatingGlobalBriefingItem[];
+  channelFreshnessAlert: OperatingChannelFreshnessAlert | null;
+}
+
+export type OperatingCyclePhase = 'producing' | 'observing' | 'completed';
+
+export interface OperatingNodeTokenUsage {
+  requests?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  unpricedRequests?: number;
+}
+
+export interface OperatingTokenUsageSummary {
+  requests: number;
+  inputTokens: number;
+  outputTokens: number;
+  unpricedRequests: number;
+}
+
+export interface OperatingGoalActiveCycleDigest {
+  id: string;
+  cycleNo: number;
+  stage: OperatingCycleStage;
+  status: OperatingCycleStatus;
+  phase: OperatingCyclePhase;
+  planVersion: number;
+  parentCycleId: string | null;
+  publishedAt: string | null;
+  nextReviewAt: string | null;
+  completedNodes: number;
+  totalNodes: number;
+  runningNodes: number;
+  awaitingNodes: number;
+  watchingNodes: number;
+  observationDays: number | null;
+  elapsedDays: number | null;
+  watchProgressText: string | null;
+}
+
+export interface OperatingLiveWorkforceItem {
+  goalId: string;
+  goalTitle: string;
+  cycleId: string;
+  cycleNo: number;
+  nodeId: string;
+  nodeTitle: string;
+  ownerRoleKey: string;
+  status: OperatingNodeStatus;
+  qaStatus: OperatingQaStatus;
+}
+
+export interface OperatingPendingBossDecision {
+  goalId: string;
+  goalTitle: string;
+  cycleId: string;
+  cycleNo: number;
+  nodeId: string;
+  nodeTitle: string;
+  nodeKind: OperatingNodeKind;
+  qaStatus: OperatingQaStatus;
+  updatedAt: string;
+}
+
+export interface OperatingGlobalBriefingItem extends OperatingCompanyBriefingRecord {
+  goalTitle: string;
+}
+
+export interface OperatingChannelFreshnessAlert {
+  staleAccountCount: number;
+  observingGoalCount: number;
+  oldestSyncAt: string | null;
+  accounts: Array<{
+    id: string;
+    platform: string;
+    displayName: string;
+    lastSyncAt: string | null;
+    hoursSinceSync: number | null;
+  }>;
+}
+
+export interface OperatingCycleRecord {
+  id: string;
+  enterpriseId: string;
+  goalId: string;
+  cycleNo: number;
+  stage: OperatingCycleStage;
+  planVersion: number;
+  summary: string;
+  metricsSnapshotJson: Record<string, unknown>;
+  decisionSnapshotJson?: OperatingCycleDecisionSnapshot | null;
+  nextReviewAt: string | null;
+  status: OperatingCycleStatus;
+  phase: OperatingCyclePhase;
+  publishedAt: string | null;
+  parentCycleId: string | null;
+  startedAt: string;
+  endedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OperatingNodeRecord {
+  id: string;
+  enterpriseId: string;
+  goalId: string;
+  cycleId: string;
+  nodeKey: string;
+  nodeKind: OperatingNodeKind;
+  title: string;
+  description: string;
+  dependsOnJson: string[];
+  sortOrder: number;
+  ownerRoleKey: string;
+  status: OperatingNodeStatus;
+  inputContextJson: Record<string, unknown>;
+  outputSummary: string;
+  outputMetricsJson: Record<string, unknown>;
+  artifactRefsJson: Array<Record<string, unknown>>;
+  dshSessionId: string | null;
+  dshThreadId?: string | null;
+  watchConditionJson: OperatingWatchCondition;
+  nextCheckAt: string | null;
+  qaStatus: OperatingQaStatus;
+  qaScore: number | null;
+  qaRounds: number;
+  gmApprovedAt: string | null;
+  costRmb: number;
+  tokenUsageJson: OperatingNodeTokenUsage;
+  durationMs: number;
+  revisionNo: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OperatingAnnotationRecord {
+  id: string;
+  enterpriseId: string;
+  goalId: string;
+  cycleId: string | null;
+  nodeId: string | null;
+  stance: OperatingAnnotationStance;
+  content: string;
+  promoteAsPrinciple: boolean;
+  status: OperatingAnnotationStatus;
+  aiResponseJson: Record<string, unknown> | null;
+  appliedRevisionId: string | null;
+  authorUserId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OperatingPlanRevisionRecord {
+  id: string;
+  enterpriseId: string;
+  goalId: string;
+  cycleId: string;
+  fromVersion: number;
+  toVersion: number;
+  triggerKind: 'initial_plan' | 'annotation' | 'review' | 'retry';
+  triggerAnnotationId: string | null;
+  reason: string;
+  diffJson: Record<string, unknown>;
+  createdByActorId: string | null;
+  createdAt: string;
+}
+
+export type OperatingGoalNextActionState =
+  | 'idle'
+  | 'running'
+  | 'awaiting_human'
+  | 'paused'
+  | 'completed';
+
+export interface OperatingLiveStep {
+  seq: number;
+  kind: 'tool' | 'thinking' | 'message' | 'turn' | 'steer';
+  label: string;
+  detail?: string;
+  inputSummary?: string;
+  resultPreview?: string;
+  errorDetail?: string;
+  toolName?: string;
+  status?: 'running' | 'done' | 'error';
+  timestampMs?: number;
+}
+
+export interface OperatingSessionLiveFeed {
+  sessionId: string | null;
+  running: boolean;
+  turnEnded: boolean;
+  steps: OperatingLiveStep[];
+  lastAssistantText: string;
+  latestThinkingText?: string;
+  rawEventCount: number;
+}
+
+export interface OperatingHydratedArtifactAsset {
   id: string;
   title: string;
+  isCover: boolean;
+  fileUrl: string;
+}
+
+export interface OperatingHydratedArtifactDocumentFile {
+  id: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  downloadUrl: string;
+}
+
+export interface OperatingHydratedArtifact {
+  kind: string;
+  id: string;
+  title: string;
+  url?: string | null;
+  campaign?: {
+    id: string;
+    title: string;
+    channel: string;
+    status: string;
+    copyHeadline: string | null;
+    copyBody: string | null;
+    publishedUrl: string | null;
+    assets: OperatingHydratedArtifactAsset[];
+  } | null;
+  document?: {
+    id: string;
+    sourceKind: 'workspace_item' | 'knowledge_doc' | 'research_report';
+    title: string;
+    summary: string;
+    content: string;
+    category?: string | null;
+    updatedAt: string;
+    files?: OperatingHydratedArtifactDocumentFile[];
+  } | null;
+}
+
+export interface OperatingGoalSummary {
+  id: string;
+  enterpriseId: string;
+  title: string;
   objective: string;
-  goalVersion: number;
+  kpisJson: OperatingGoalKpi[];
   projectCodesJson: string[];
-  metricMode: 'autonomous_trial_save' | 'lead_conversion';
-  budgetCapUnits: number;
-  windowDurationSeconds: number;
-  maxRounds: number;
-  completedRounds: number;
-  status: 'active' | 'paused' | 'completed' | 'expired' | 'stopped';
-  authorizedControlRevision: number;
-  expiresAt: string;
+  channelAccountIdsJson: string[];
+  budgetCapRmb: number;
+  spentRmb: number;
+  reviewIntervalDays: number;
+  rollingIntervalDays: number;
+  maxConcurrentCycles: number;
+  controlMode: OperatingControlMode;
+  principlesJson: string[];
+  status: OperatingGoalStatus;
+  createdByUserId: string | null;
   createdAt: string;
-}
-
-export interface PortfolioReviewRecord {
-  id: string;
-  mandateId?: string | null;
-  parentReviewId?: string | null;
-  roundNo: number;
-  focusNote: string | null;
-  triggerCondition: string;
-  decisionKind?: string;
-  selectedProjectCode?: string | null;
-  rejectedAlternativesJson?: Array<{ projectCode?: string; reason?: string; need?: string }>;
-  evidenceDeltaJson?: Record<string, unknown>;
-  responsibleSnapshotJson?: Record<string, unknown>;
-  costSnapshotJson?: {
-    companyCap?: number;
-    companyCommitted?: number;
-    companyRemaining?: number;
-    unknownRevenueCount?: number;
+  updatedAt: string;
+  latestCycle: {
+    id: string;
+    cycleNo: number;
+    stage: OperatingCycleStage;
+    planVersion: number;
+    status: OperatingCycleStatus;
+    phase: OperatingCyclePhase;
+    publishedAt: string | null;
+    nextReviewAt: string | null;
+  } | null;
+  activeCycles: OperatingGoalActiveCycleDigest[];
+  tokenUsage: OperatingTokenUsageSummary;
+  nodeCounts: {
+    total: number;
+    completed: number;
+    awaitingHuman: number;
   };
-  triggeredBy?: string;
-  requiresHumanDecision: boolean;
-  nextRevisitAt: string | null;
-  createdAt: string;
+  openAnnotationCount: number;
+  nextActionState: OperatingGoalNextActionState;
+  actionHeadline: string;
+  activeNodeId?: string | null;
 }
 
-export interface MatterHandoverRecord {
-  id: string;
-  matterId: string;
-  sequenceNo: number;
-  fromDutyKey: string;
-  toDutyKey: string;
-  acceptanceCriteria: string;
-  status: string;
-  rejectionGapNote: string | null;
-  verdictNote: string | null;
-  createdAt: string;
-}
-
-export interface OperatingMatterRecord {
-  id: string;
-  mandateId: string | null;
-  projectCode: string;
-  matterKind: string;
-  problemStatement: string;
-  status: string;
-  ownerDutyKey: string;
-  revisitCondition: string | null;
-  dueAt: string | null;
-  createdAt: string;
-  handovers: MatterHandoverRecord[];
-}
-
-export interface RevisitJobRecord {
-  id: string;
-  mandateId: string;
-  triggerVersion: number;
-  triggerKind: string;
-  dueAt: string;
-  status: string;
-  resultReviewId: string | null;
-  stopOrPauseReason: string | null;
-}
-
-export interface OperatingOverviewResponse {
-  mandates: OperatingMandateRecord[];
-  reviews: PortfolioReviewRecord[];
-  matters: OperatingMatterRecord[];
-  revisitJobs: RevisitJobRecord[];
+export interface OperatingGoalDetail
+  extends Omit<
+    OperatingGoalSummary,
+    'latestCycle' | 'activeCycles' | 'nodeCounts' | 'openAnnotationCount' | 'nextActionState' | 'actionHeadline' | 'activeNodeId'
+  > {
+  cycles: OperatingCycleRecord[];
+  nodes: OperatingNodeRecord[];
+  annotations: OperatingAnnotationRecord[];
+  revisions: OperatingPlanRevisionRecord[];
+  reviews: OperatingNodeReviewRecord[];
+  briefings: OperatingCompanyBriefingRecord[];
 }
 
 export type WebSearchVendor = 'tavily' | 'bocha' | 'brave' | 'serper' | 'mock';
@@ -2525,4 +2932,584 @@ export interface WebSearchTestResult {
   sampleTitle: string | null;
   message: string;
   isMock: boolean;
+}
+
+export interface CapabilityPolicyDiffPreview {
+  capabilityName: string;
+  scopeText: string;
+  impactText: string;
+  items: Array<{
+    field: string;
+    label: string;
+    currentValue: string;
+    proposedValue: string;
+  }>;
+}
+
+export interface CapabilityPolicyRuleView {
+  ruleId: string;
+  when: {
+    projectCode?: string;
+    channel?: string;
+    needsNewVisual?: boolean;
+  };
+  change: {
+    confirmCopyBeforeVisual?: boolean;
+    confirmStoryboardBeforeVisual?: boolean;
+    candidateTitleCount?: number;
+    draftDisplayOrder?: 'title_first' | 'body_first';
+  };
+  rationale: string;
+  source: 'user_confirmed' | 'admin_manual';
+  addedAtRevision: number;
+  createdAt: string;
+}
+
+export interface CapabilityRevisionEntryView {
+  revision: number;
+  action: 'add_rule' | 'remove_rule' | 'reset_standard' | 'mode_change';
+  summary: string;
+  ruleId?: string | null;
+  createdAt: string;
+}
+
+export interface EnterpriseCapabilityPackView {
+  capabilityId: 'content.xhs' | 'content.wechat_oa';
+  baseVersion: string;
+  name: string;
+  description: string;
+  roleKeys: string[];
+  entrySummary: string;
+  defaultChannels: string[];
+  requiredSkillKeys: string[];
+  optionalSkillKeys: string[];
+  enabled: boolean;
+  mode: 'standard_only' | 'confirm_each';
+  revision: number;
+  ready: boolean;
+  missingRequiredSkillKeys: string[];
+  disabledOptionalSkillKeys: string[];
+  effectiveSkillKeys: string[];
+  activeRules: CapabilityPolicyRuleView[];
+  revisionHistory: CapabilityRevisionEntryView[];
+}
+
+export function listEnterpriseCapabilities(enterpriseId: string) {
+  return apiRequest<{ capabilities: EnterpriseCapabilityPackView[] }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/capabilities`,
+  );
+}
+
+export function updateEnterpriseCapability(
+  enterpriseId: string,
+  capabilityId: string,
+  body: { enabled?: boolean; mode?: 'standard_only' | 'confirm_each' },
+) {
+  return apiRequest<{ capability: EnterpriseCapabilityPackView }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/capabilities/${encodeURIComponent(capabilityId)}`,
+    { method: 'PATCH', body: JSON.stringify(body) },
+  );
+}
+
+export function revokeEnterpriseCapabilityRule(
+  enterpriseId: string,
+  capabilityId: string,
+  ruleId: string,
+) {
+  return apiRequest<{ capability: EnterpriseCapabilityPackView }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/capabilities/${encodeURIComponent(capabilityId)}/rules/${encodeURIComponent(ruleId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export function resetEnterpriseCapabilityStandard(enterpriseId: string, capabilityId: string) {
+  return apiRequest<{ capability: EnterpriseCapabilityPackView }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/capabilities/${encodeURIComponent(capabilityId)}/reset-standard`,
+    { method: 'POST', body: JSON.stringify({}) },
+  );
+}
+
+// REQ-074: Governance policies, launch items & versioned decisions
+export type GovernancePolicyScope = 'all_new' | 'normal_new' | 'brand_launch';
+export type GovernancePolicyMaterial = 'price' | 'inventory' | 'risk';
+export type GovernancePolicyAfterMeeting = 'wait' | 'auto';
+export type GovernancePolicyApproverRole = 'owner' | 'admin';
+export type GovernanceLaunchClass = 'normal_new' | 'brand_launch' | 'non_launch' | 'unclassified';
+export type GovernanceDecisionStatus = 'pending' | 'approved' | 'rejected' | 'superseded' | 'expired';
+
+export interface GovernancePolicyDraft {
+  title?: string;
+  sourceText: string;
+  template: 'launch_review';
+  scope: GovernancePolicyScope;
+  trigger: 'launch_preparation';
+  action: 'campaign_publish';
+  materials: GovernancePolicyMaterial[];
+  afterMeeting: GovernancePolicyAfterMeeting | null;
+  approverRole: GovernancePolicyApproverRole | null;
+  dependsOnRuleCodes: string[];
+  applyTo: 'future';
+}
+
+export interface GovernancePolicyRuleView {
+  id: string;
+  enterpriseId: string;
+  ruleCode: string;
+  revision: number;
+  status: 'active' | 'superseded' | 'disabled';
+  title: string;
+  sourceText: string;
+  template: 'launch_review';
+  scope: GovernancePolicyScope;
+  triggerEvent: 'launch_preparation';
+  action: 'campaign_publish';
+  materials: GovernancePolicyMaterial[];
+  afterMeeting: GovernancePolicyAfterMeeting;
+  approverRole: GovernancePolicyApproverRole | null;
+  dependsOnRuleCodes: string[];
+  applyTo: 'future';
+  effectiveFrom: string;
+  createdByUserId: string;
+  disabledByUserId: string | null;
+  disabledAt: string | null;
+  createdAt: string;
+}
+
+export interface GovernancePolicyConflict {
+  id: string;
+  code:
+    | 'DEPENDENCY_CYCLE'
+    | 'APPROVER_UNAVAILABLE'
+    | 'EXISTING_STRICTER_RULE'
+    | 'EMERGENCY_STOP_ACTIVE';
+  severity: 'hard' | 'advisory';
+  title: string;
+  message: string;
+  relatedRuleCodes: string[];
+  ackId?: string;
+}
+
+export interface GovernancePolicyEvalResult {
+  outcome: 'ALLOW' | 'WAIT_MATERIAL' | 'WAIT_APPROVAL' | 'BLOCKED' | 'DENY';
+  reasonCode: string;
+  message: string;
+  matchedRules: Array<{
+    ruleId: string;
+    ruleCode: string;
+    revision: number;
+    title: string;
+    afterMeeting: GovernancePolicyAfterMeeting;
+    approverRole: GovernancePolicyApproverRole | null;
+  }>;
+  requiredMaterials: GovernancePolicyMaterial[];
+  missingMaterials: GovernancePolicyMaterial[];
+  missingMeetingSummary: boolean;
+  cyclePaths: string[][];
+}
+
+export interface GovernancePolicyPreviewView {
+  previewId: string;
+  baseSetRevision: number;
+  draft: GovernancePolicyDraft;
+  scenarios: Array<{
+    launchClass: 'normal_new' | 'brand_launch';
+    label: string;
+    evaluation: GovernancePolicyEvalResult;
+  }>;
+  conflicts: GovernancePolicyConflict[];
+  requiredAckIds: string[];
+  hasHardConflict: boolean;
+  coverageNote: string;
+  expiresAt: string;
+}
+
+export interface GovernanceLaunchItemView {
+  id: string;
+  enterpriseId: string;
+  projectCode: string;
+  campaignId: string | null;
+  launchClass: GovernanceLaunchClass;
+  title: string;
+  planRevision: number;
+  materialsStatus: { price?: boolean; inventory?: boolean; risk?: boolean };
+  meetingSummary: string | null;
+  evidenceSnapshot: Array<{ label: string; value: string; source?: string }>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GovernanceDecisionView {
+  id: string;
+  enterpriseId: string;
+  targetType: 'campaign_publish' | 'launch_item' | 'operating_node';
+  targetId: string;
+  targetRevision: number;
+  action: string;
+  requirementKey: string;
+  subject: string;
+  question: string;
+  reason: string;
+  proposal: string;
+  waitingImpact: string;
+  deadlineAt: string | null;
+  matchedRuleRefs: Array<{
+    ruleId: string;
+    ruleCode: string;
+    revision: number;
+    title: string;
+    afterMeeting: GovernancePolicyAfterMeeting;
+    approverRole: GovernancePolicyApproverRole | null;
+  }>;
+  requiredApproverRole: GovernancePolicyApproverRole;
+  status: GovernanceDecisionStatus;
+  decidedByUserId: string | null;
+  decidedByName?: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function listGovernancePoliciesApi(enterpriseId: string) {
+  return apiRequest<{ currentRevision: number; rules: GovernancePolicyRuleView[] }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/policies`,
+  );
+}
+
+export function draftGovernancePolicyApi(enterpriseId: string, text: string) {
+  return apiRequest<{
+    draft: GovernancePolicyDraft;
+    unresolvedFields: string[];
+    unrecognizedNotes: string[];
+  }>(`/api/enterprises/${encodeURIComponent(enterpriseId)}/policies/draft`, {
+    method: 'POST',
+    body: JSON.stringify({ text, template: 'launch_review' }),
+  });
+}
+
+export function previewGovernancePolicyApi(
+  enterpriseId: string,
+  draft: GovernancePolicyDraft,
+) {
+  return apiRequest<GovernancePolicyPreviewView>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/policies/preview`,
+    { method: 'POST', body: JSON.stringify(draft) },
+  );
+}
+
+export function activateGovernancePolicyApi(
+  enterpriseId: string,
+  body: {
+    previewId: string;
+    expectedRevision: number;
+    ackIds: string[];
+    requestId: string;
+  },
+) {
+  return apiRequest<{
+    rule: GovernancePolicyRuleView;
+    currentRevision: number;
+    idempotent: boolean;
+  }>(`/api/enterprises/${encodeURIComponent(enterpriseId)}/policies/activate`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+}
+
+export function disableGovernancePolicyApi(
+  enterpriseId: string,
+  ruleId: string,
+  reason?: string,
+) {
+  return apiRequest<{ rule: GovernancePolicyRuleView; currentRevision: number }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/policies/${encodeURIComponent(ruleId)}/disable`,
+    { method: 'POST', body: JSON.stringify({ reason }) },
+  );
+}
+
+export function listGovernanceDecisionsApi(
+  enterpriseId: string,
+  status?: GovernanceDecisionStatus,
+) {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+  return apiRequest<{
+    decisions: GovernanceDecisionView[];
+    launchItems: GovernanceLaunchItemView[];
+  }>(`/api/enterprises/${encodeURIComponent(enterpriseId)}/decisions${qs}`);
+}
+
+export function resolveGovernanceDecisionApi(
+  enterpriseId: string,
+  decisionId: string,
+  body: {
+    decision: 'approved' | 'rejected';
+    expectedRevision: number;
+    requestId: string;
+    note?: string;
+  },
+) {
+  return apiRequest<{ decision: GovernanceDecisionView; idempotent: boolean }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/decisions/${encodeURIComponent(decisionId)}/resolve`,
+    { method: 'POST', body: JSON.stringify(body) },
+  );
+}
+
+// REQ-075: Post-hoc interventions, external receipts, resource conflicts & mid-run steer
+export type InterventionIntent = 'inquiry' | 'suggestion' | 'adjust' | 'pause' | 'resume' | 'terminate';
+export type InterventionStatus = 'recorded' | 'awaiting_receipts' | 'completed' | 'cancelled';
+export type ExternalReceiptStatus = 'pending_check' | 'confirmed_stopped' | 'external_unknown' | 'manual_verified';
+export type ResourceConflictSeverity = 'blocking' | 'advisory';
+
+export interface GoalInterventionImpactView {
+  goalId: string;
+  goalTitle: string;
+  status: string;
+  controlRevision: number;
+  spentRmb: number;
+  budgetCapRmb: number;
+  runningNodeCount: number;
+  pendingNodeCount: number;
+  watchingNodeCount: number;
+  activeCycleCount: number;
+  publishedActions: Array<{
+    id: string;
+    channel: string;
+    adapterMode: string;
+    status: string;
+    publishedUrl: string | null;
+    externalPostId: string | null;
+  }>;
+  unverifiedReceiptCount: number;
+}
+
+export interface ExternalReceiptView {
+  id: string;
+  enterpriseId: string;
+  interventionId: string;
+  goalId: string;
+  channelActionId: string | null;
+  channel: string;
+  externalRef: string;
+  receiptStatus: ExternalReceiptStatus;
+  note: string | null;
+  verifiedByUserId: string | null;
+  verifiedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GoalInterventionView {
+  id: string;
+  enterpriseId: string;
+  goalId: string;
+  intent: InterventionIntent;
+  message: string;
+  responseSummary: string;
+  impactSnapshot: Record<string, unknown>;
+  status: InterventionStatus;
+  controlRevisionAtAction: number;
+  createdByUserId: string;
+  createdAt: string;
+  updatedAt: string;
+  receipts: ExternalReceiptView[];
+}
+
+export interface ResourceConflictView {
+  id: string;
+  enterpriseId: string;
+  conflictKey: string;
+  conflictType: 'budget_oversubscribed' | 'channel_overlap';
+  severity: ResourceConflictSeverity;
+  resourceLabel: string;
+  availableAmount: number | null;
+  requestedAmount: number | null;
+  shortfallAmount: number | null;
+  affectedGoalIds: string[];
+  summary: string;
+  status: 'open' | 'resolved';
+  resolutionNote: string | null;
+  resolvedByUserId: string | null;
+  resolvedAt: string | null;
+  lastCheckedAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function getGoalInterventionImpactApi(enterpriseId: string, goalId: string) {
+  return apiRequest<{ impact: GoalInterventionImpactView }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/operating-hub/goals/${encodeURIComponent(goalId)}/intervention-impact`,
+  );
+}
+
+export function listInterventionsApi(enterpriseId: string, goalId?: string) {
+  const qs = goalId ? `?goalId=${encodeURIComponent(goalId)}` : '';
+  return apiRequest<{
+    interventions: GoalInterventionView[];
+    unverifiedReceipts: ExternalReceiptView[];
+  }>(`/api/enterprises/${encodeURIComponent(enterpriseId)}/interventions${qs}`);
+}
+
+export function executeGoalInterventionApi(
+  enterpriseId: string,
+  goalId: string,
+  body: {
+    intent: InterventionIntent;
+    message: string;
+    forceAckUnknownReceipts?: boolean;
+  },
+) {
+  return apiRequest<{
+    intervention: GoalInterventionView;
+    goalStatus: string;
+    controlRevision: number;
+  }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/operating-hub/goals/${encodeURIComponent(goalId)}/intervene`,
+    { method: 'POST', body: JSON.stringify(body) },
+  );
+}
+
+export function verifyExternalReceiptApi(
+  enterpriseId: string,
+  receiptId: string,
+  body: { status: 'confirmed_stopped' | 'manual_verified' | 'external_unknown'; note?: string },
+) {
+  return apiRequest<{ receipt: ExternalReceiptView; interventionStatus: string }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/external-receipts/${encodeURIComponent(receiptId)}/verify`,
+    { method: 'POST', body: JSON.stringify(body) },
+  );
+}
+
+export function listResourceConflictsApi(enterpriseId: string) {
+  return apiRequest<{ conflicts: ResourceConflictView[] }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/resource-conflicts`,
+  );
+}
+
+export function resolveResourceConflictApi(
+  enterpriseId: string,
+  conflictId: string,
+  note?: string,
+) {
+  return apiRequest<{ conflict: ResourceConflictView }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/resource-conflicts/${encodeURIComponent(conflictId)}/resolve`,
+    { method: 'POST', body: JSON.stringify({ note }) },
+  );
+}
+
+export function steerOperatingNodeApi(enterpriseId: string, nodeId: string, message: string) {
+  return apiRequest<{
+    annotationId: string;
+    deliveryStatus: 'injected_live' | 'saved_annotation_only';
+    note: string;
+  }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/operating-hub/nodes/${encodeURIComponent(nodeId)}/steer`,
+    { method: 'POST', body: JSON.stringify({ message }) },
+  );
+}
+
+// REQ-076: Topic backlog queue, cycle decision snapshot & factual workforce profiles
+export type OperatingBacklogPriority = 'high' | 'normal' | 'low';
+export type OperatingBacklogStatus = 'queued' | 'consumed' | 'archived';
+
+export interface OperatingBacklogItemView {
+  id: string;
+  enterpriseId: string;
+  goalId: string;
+  title: string;
+  notes: string;
+  channel: string | null;
+  priority: OperatingBacklogPriority;
+  status: OperatingBacklogStatus;
+  consumedByCycleId: string | null;
+  createdByUserId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OperatingCycleDecisionSnapshot {
+  capturedAt: string;
+  controlMode: OperatingControlMode;
+  budgetCapRmb: number;
+  spentRmb: number;
+  remainingRmb: number;
+  openAnnotationCount: number;
+  queuedBacklogTitles: string[];
+  recentPublishedCount: number;
+  summary: string;
+}
+
+export interface OperatingStaffWorkforceProfile {
+  roleKey: string;
+  totalNodes: number;
+  completedNodes: number;
+  runningNodes: number;
+  failedNodes: number;
+  qaReviewCount: number;
+  qaApprovedCount: number;
+  avgQaScore: number | null;
+  approvedMemoryCount: number;
+  capabilityPacks: Array<{
+    capabilityId: string;
+    name: string;
+    enabled: boolean;
+    revision: number;
+  }>;
+  enabledSkillsCount: number;
+}
+
+export function getOperatingWorkforceProfilesApi(enterpriseId: string) {
+  return apiRequest<{ profiles: OperatingStaffWorkforceProfile[] }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/operating-hub/workforce-profiles`,
+  );
+}
+
+export function listOperatingBacklogApi(
+  enterpriseId: string,
+  goalId: string,
+  status?: OperatingBacklogStatus,
+) {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+  return apiRequest<{ items: OperatingBacklogItemView[] }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/operating-hub/goals/${encodeURIComponent(goalId)}/backlog${qs}`,
+  );
+}
+
+export function createOperatingBacklogApi(
+  enterpriseId: string,
+  goalId: string,
+  body: {
+    title: string;
+    notes?: string;
+    channel?: string | null;
+    priority?: OperatingBacklogPriority;
+  },
+) {
+  return apiRequest<{ item: OperatingBacklogItemView }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/operating-hub/goals/${encodeURIComponent(goalId)}/backlog`,
+    { method: 'POST', body: JSON.stringify(body) },
+  );
+}
+
+export function updateOperatingBacklogApi(
+  enterpriseId: string,
+  itemId: string,
+  body: {
+    title?: string;
+    notes?: string;
+    channel?: string | null;
+    priority?: OperatingBacklogPriority;
+    status?: OperatingBacklogStatus;
+  },
+) {
+  return apiRequest<{ item: OperatingBacklogItemView }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/operating-hub/backlog/${encodeURIComponent(itemId)}`,
+    { method: 'PATCH', body: JSON.stringify(body) },
+  );
+}
+
+export function deleteOperatingBacklogApi(enterpriseId: string, itemId: string) {
+  return apiRequest<{ deleted: true }>(
+    `/api/enterprises/${encodeURIComponent(enterpriseId)}/operating-hub/backlog/${encodeURIComponent(itemId)}`,
+    { method: 'DELETE' },
+  );
 }

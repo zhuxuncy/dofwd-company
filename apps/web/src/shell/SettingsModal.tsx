@@ -1,6 +1,5 @@
 import {
   Archive,
-  Bot,
   Keyboard,
   Lock,
   LogOut,
@@ -12,9 +11,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { PetSettingsPanel } from '@dofwd-company/pet-engine';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { EnterprisePetAdapter } from '../components/pet/EnterprisePetAdapter';
 import { Link } from 'react-router';
 import {
   apiRequest,
@@ -23,10 +20,11 @@ import {
   type UserInfo,
 } from '../api/client';
 import { InlineLoader } from '../components/AppLoading';
+import { AppCheckbox } from '../components/form';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useToast } from '../components/ToastProvider';
 
-export type SettingsTab = 'appearance' | 'pet' | 'history' | 'account' | 'shortcuts';
+export type SettingsTab = 'appearance' | 'history' | 'account' | 'shortcuts';
 
 type HistoryFilter = 'all' | 'active' | 'archived';
 
@@ -58,9 +56,6 @@ export function SettingsModal({
   enterprise,
   theme,
   accent,
-  petVisible,
-  onTogglePetVisible,
-  onPetChanged,
   onThreadsChanged,
   onChangeTheme,
   onChangeAccent,
@@ -73,9 +68,6 @@ export function SettingsModal({
   enterprise?: EnterpriseSummary | null;
   theme: 'light' | 'dark' | 'system';
   accent: string;
-  petVisible?: boolean;
-  onTogglePetVisible?: (visible: boolean) => void;
-  onPetChanged?: () => void;
   onThreadsChanged?: () => Promise<void> | void;
   onChangeTheme: (t: 'light' | 'dark' | 'system') => void;
   onChangeAccent: (a: string) => void;
@@ -100,11 +92,6 @@ export function SettingsModal({
       setArchiveLinkedDrafts(false);
     }
   }, [confirmState]);
-
-  const petAdapter = useMemo(
-    () => (enterprise ? new EnterprisePetAdapter({ enterpriseId: enterprise.id, mode: 'web_overlay' }) : null),
-    [enterprise?.id],
-  );
 
   useEffect(() => {
     if (open) setTab(initialTab);
@@ -248,17 +235,6 @@ export function SettingsModal({
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={tab === 'pet'}
-                  className={`settings-tab-btn ${tab === 'pet' ? 'active' : ''}`}
-                  onClick={() => setTab('pet')}
-                >
-                  <Bot size={16} /> 伴随宠物
-                </button>
-              )}
-              {enterprise && (
-                <button
-                  type="button"
-                  role="tab"
                   aria-selected={tab === 'history'}
                   className={`settings-tab-btn ${tab === 'history' ? 'active' : ''}`}
                   onClick={() => setTab('history')}
@@ -340,15 +316,6 @@ export function SettingsModal({
                     </div>
                   </div>
                 </>
-              )}
-
-              {tab === 'pet' && enterprise && petAdapter && (
-                <PetSettingsPanel
-                  adapter={petAdapter}
-                  petVisible={petVisible ?? true}
-                  onTogglePetVisible={(next) => onTogglePetVisible?.(next)}
-                  onChanged={onPetChanged}
-                />
               )}
 
               {tab === 'history' && enterprise && (
@@ -592,10 +559,10 @@ export function SettingsModal({
             className="row"
             style={{ gap: 8, alignItems: 'flex-start', fontSize: 12.5, cursor: 'pointer' }}
           >
-            <input
-              type="checkbox"
+            <AppCheckbox
+              size="sm"
               checked={archiveLinkedDrafts}
-              onChange={(e) => setArchiveLinkedDrafts(e.target.checked)}
+              onChange={setArchiveLinkedDrafts}
               style={{ marginTop: 2 }}
             />
             <span>

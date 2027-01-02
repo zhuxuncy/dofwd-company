@@ -19,6 +19,7 @@ import {
 } from '../../../api/client';
 import { ConfirmModal } from '../../../components/ConfirmModal';
 import { DetailDrawer } from '../../../components/DetailDrawer';
+import { AppDatePicker } from '../../../components/form';
 import { useToast } from '../../../components/ToastProvider';
 import {
   buildPlatformCsvTemplate,
@@ -746,12 +747,10 @@ export function ChannelAccountDrawer({
                 <div className="ch-form-grid">
                   <label className="ui-label">
                     统计日期
-                    <input
-                      className="ui-input"
-                      type="date"
+                    <AppDatePicker
                       required
                       value={snapForm.snapshotDate}
-                      onChange={(e) => setSnapForm({ ...snapForm, snapshotDate: e.target.value })}
+                      onChange={(val) => setSnapForm({ ...snapForm, snapshotDate: val })}
                     />
                   </label>
                   <label className="ui-label">
@@ -853,11 +852,9 @@ export function ChannelAccountDrawer({
                     </label>
                     <label className="ui-label">
                       发布日期
-                      <input
-                        className="ui-input"
-                        type="date"
+                      <AppDatePicker
                         value={contentForm.publishedDate}
-                        onChange={(e) => setContentForm({ ...contentForm, publishedDate: e.target.value })}
+                        onChange={(val) => setContentForm({ ...contentForm, publishedDate: val })}
                       />
                     </label>
                     <label className="ui-label">

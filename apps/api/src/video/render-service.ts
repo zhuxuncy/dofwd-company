@@ -37,6 +37,8 @@ function buildStudioTimelinePayload(
       slot: shot?.slot ?? c.shotId,
       inFrame: c.inFrame,
       outFrame: c.outFrame,
+      ...(c.sourceVideo ? { sourceVideo: true } : {}),
+      ...(c.keepAudio && c.sourceVideo ? { keepAudio: true } : {}),
     };
   });
   const payload: Record<string, unknown> = {
@@ -44,6 +46,12 @@ function buildStudioTimelinePayload(
     fps: timeline.fps || plan.fps || 24,
     clips,
   };
+  if (timeline.layers && timeline.layers.length > 0) {
+    payload.layers = timeline.layers;
+  }
+  if (timeline.transition) {
+    payload.transition = timeline.transition;
+  }
   const activeDialogues = files.filter((f) => Boolean(f.dialogue && f.dialogue.adopted !== false));
   if (activeDialogues.length > 0) {
     payload.dialogue = activeDialogues.map((f) => ({
@@ -181,10 +189,19 @@ export async function startVideoRender(
       const hasAdvancedTimeline =
         Boolean(audioSettings?.mix) ||
         Boolean(audioSettings?.subtitles?.enabled) ||
+        Boolean(timeline.layers && timeline.layers.length > 0) ||
+        Boolean(timeline.transition) ||
         files.some((f) => Boolean(f.dialogue && f.dialogue.adopted !== false)) ||
         timeline.clips.some((c, idx) => {
           const orig = plan.shots[idx];
-          return !orig || orig.id !== c.shotId || c.inFrame !== 0 || c.outFrame !== orig.frames;
+          return (
+            !orig ||
+            orig.id !== c.shotId ||
+            c.inFrame !== 0 ||
+            c.outFrame !== orig.frames ||
+            Boolean(c.sourceVideo) ||
+            Boolean(c.keepAudio)
+          );
         });
 
       await studio.confirmMaterials(

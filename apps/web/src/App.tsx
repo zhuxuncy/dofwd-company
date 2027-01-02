@@ -19,27 +19,28 @@ import { EnterprisesHubPage } from './pages/app/EnterprisesHubPage';
 import { AdminLoginPage } from './pages/auth/AdminLoginPage';
 import { LoginPage } from './pages/auth/LoginPage';
 import { RegisterPage } from './pages/auth/RegisterPage';
-import { DesktopPetPage } from './pages/pet/DesktopPetPage';
 import { InviteAcceptPage } from './pages/public/InviteAcceptPage';
 import { PublicLandingPage } from './pages/public/PublicLandingPage';
 import { HubShell } from './shell/HubShell';
 
 const SECTION_TITLES: Record<string, string> = {
-  '': '任务工作台',
+  '': '临时对话',
   overview: '概览',
-  operating: '经营总览',
-  product: '知识与产品',
-  campaigns: '推广与渠道',
-  spaces: '文件与草稿',
-  analytics: '推广与渠道',
-  'governance-hub': '团队治理',
-  team: '团队治理',
-  projects: '推广项目',
-  operations: '运营与协同',
-  evidence: '证据素材库',
-  governance: '治理与权限',
-  models: '公司模型',
-  audit: '审计日志',
+  operating: 'AI 公司',
+  works: '作品与资料',
+  'company-admin': '公司管理',
+  product: '作品与资料',
+  campaigns: '作品与资料',
+  spaces: '作品与资料',
+  analytics: '作品与资料',
+  'governance-hub': '公司管理',
+  team: '公司管理',
+  projects: '公司管理',
+  operations: '公司管理',
+  evidence: '作品与资料',
+  governance: '公司管理',
+  models: '公司管理',
+  audit: '公司管理',
 };
 
 function WorkspaceContainer() {
@@ -225,7 +226,7 @@ function WorkspaceContainer() {
             <CreateEnterprisePage
               onCreated={async (id) => {
                 await refreshAll(id);
-                navigate(`/app/c/${id}`);
+                navigate(`/app/c/${id}/operating`);
               }}
             />
           }
@@ -249,8 +250,7 @@ export function App() {
             <Route path="/admin/*" element={<AdminRoutes />} />
             <Route path="/p/:enterpriseSlug/:campaignSlug" element={<PublicLandingPage />} />
             <Route path="/invite/:token" element={<InviteAcceptPage />} />
-            <Route path="/pet" element={<Navigate to="/app" replace />} />
-            <Route path="/pet/desktop" element={<DesktopPetPage />} />
+            <Route path="/pet/*" element={<Navigate to="/app" replace />} />
             <Route path="/app/*" element={<WorkspaceContainer />} />
           </Routes>
         </BrowserRouter>

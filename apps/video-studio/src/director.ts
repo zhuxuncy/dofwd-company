@@ -16,7 +16,10 @@ type Source = { file?: string; seconds?: number; models?: ModelChoices };
 export type Shot = {
   id: string; text: string; startFrame: number; frames: number; file?: string; models?: ModelChoices;
   fixedDuration?: boolean;
-  trim?: { inFrame: number; sourceFrames: number };
+  trim?: { inFrame: number; sourceFrames?: number };
+  sourceVideo?: true;
+  keepAudio?: true;
+  fade?: { color: "black" | "white"; incoming: number; outgoing: number };
 };
 export type Plan = {
   version: 1; format: Format; fps: number; frames: number; shots: Shot[];

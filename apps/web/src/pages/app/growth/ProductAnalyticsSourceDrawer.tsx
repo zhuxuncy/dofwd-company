@@ -7,7 +7,7 @@ import {
   type ProductAnalyticsSourceCreatedResponse,
   type ProductAnalyticsSourceRecord,
 } from '../../../api/client';
-import { AppSelect } from '../../../components/AppSelect';
+import { AppDatePicker, AppSelect } from '../../../components/form';
 import { ConfirmModal } from '../../../components/ConfirmModal';
 import { DetailDrawer } from '../../../components/DetailDrawer';
 import { useToast } from '../../../components/ToastProvider';
@@ -559,12 +559,10 @@ export function ProductAnalyticsSourceDrawer({
                 <>
                   <label className="ui-label">
                     统计日期
-                    <input
-                      className="ui-input mono"
-                      type="date"
+                    <AppDatePicker
                       required
                       value={snapDate}
-                      onChange={(e) => setSnapDate(e.target.value)}
+                      onChange={setSnapDate}
                     />
                   </label>
                   <div className="grid-2" style={{ gap: 8 }}>

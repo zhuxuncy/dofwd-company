@@ -130,9 +130,39 @@ export function registerVideoStudioRoutes(
       title?: string;
       visibility?: 'private' | 'team';
       campaignId?: string | null;
+      sourceMode?: 'text' | 'library';
+      archived?: boolean;
+      director?: {
+        characters: Array<{
+          id: string;
+          name: string;
+          appearance: string;
+          shotSlots: string[];
+          referenceFileId?: string;
+          referenceName?: string;
+        }>;
+        sharedFirstFrameFileId?: string;
+        sharedFirstFrameName?: string;
+        shotFrames: Record<
+          string,
+          {
+            firstFrameFileId?: string;
+            firstFrameName?: string;
+            lastFrameFileId?: string;
+            lastFrameName?: string;
+            inheritPrevLastFrame?: boolean;
+          }
+        >;
+      };
+      canvas?: {
+        nodes: Record<string, { x: number; y: number }>;
+        zoom?: number;
+        panX?: number;
+        panY?: number;
+      };
       expectedRevision?: number;
     };
-  }>('/api/enterprises/:enterpriseId/video-projects/:projectId', async (request, reply) => {
+  }>('/api/enterprises/:enterpriseId/video-projects/:projectId', structuredOpts, async (request, reply) => {
     const { enterpriseId, projectId } = request.params;
     const auth = await requireEnterpriseMember(request, deps, enterpriseId, 'member');
     const actor = toVideoActor(enterpriseId, auth);
@@ -335,6 +365,9 @@ export function registerVideoStudioRoutes(
       providerId?: string;
       submissionId?: string;
       firstFrameFileId?: string;
+      lastFrameFileId?: string;
+      directorHint?: string;
+      autoAdopt?: boolean;
       durationSeconds?: number;
     };
   }>('/api/enterprises/:enterpriseId/video-projects/:projectId/generate-shot', async (request, reply) => {

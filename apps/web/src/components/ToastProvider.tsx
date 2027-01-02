@@ -1,5 +1,5 @@
 import { AlertCircle, CheckCircle2, Info } from 'lucide-react';
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 
 type ToastKind = 'success' | 'error' | 'info';
 
@@ -26,8 +26,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     }, kind === 'error' ? 4500 : 3000);
   }, []);
 
+  const value = useMemo(() => ({ notify }), [notify]);
+
   return (
-    <ToastContext.Provider value={{ notify }}>
+    <ToastContext.Provider value={value}>
       {children}
       <div className="toast-stack" role="status" aria-live="polite">
         {items.map((item) => (

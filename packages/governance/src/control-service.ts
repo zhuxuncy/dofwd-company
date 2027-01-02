@@ -1,10 +1,12 @@
 import {
   DEFAULT_DUTY_CATALOG,
+  DEFAULT_ROLE_CATALOG,
   DomainError,
   ENTERPRISE_PERMISSIONS,
   type ActorKind,
   type BindingRelation,
   type BindingStatus,
+  type DutyCoverageHealthSummary,
   type EnterpriseTemplate,
   type ExpiryProofSource,
   type StopMode,
@@ -301,6 +303,48 @@ export async function initializeEnterpriseWithTemplate(
   }
 }
 
+const OPTIONAL_DUTY_KEYS = new Set<string>(
+  DEFAULT_ROLE_CATALOG.filter((role) => role.optional).flatMap((role) => role.defaultDuties),
+);
+
+export function summarizeDutyCoverageHealth(
+  dutyCoverage: Array<{ dutyKey: string; status: string; optional?: boolean }>,
+  stops: Array<{ active: boolean }>,
+): DutyCoverageHealthSummary {
+  let coreActiveCount = 0;
+  let coreTotalCount = 0;
+  let coreVacantCount = 0;
+  let coreStoppedCount = 0;
+  let optionalEnabledCount = 0;
+  let optionalTotalCount = 0;
+
+  for (const item of dutyCoverage) {
+    const isOptional = item.optional ?? OPTIONAL_DUTY_KEYS.has(item.dutyKey);
+    if (isOptional) {
+      optionalTotalCount += 1;
+      if (item.status === 'active') optionalEnabledCount += 1;
+      continue;
+    }
+    coreTotalCount += 1;
+    if (item.status === 'active') coreActiveCount += 1;
+    else if (item.status === 'stopped') coreStoppedCount += 1;
+    else coreVacantCount += 1;
+  }
+
+  const activeStopCount = stops.filter((s) => s.active).length;
+  return {
+    coreActiveCount,
+    coreTotalCount,
+    coreVacantCount,
+    coreStoppedCount,
+    optionalEnabledCount,
+    optionalTotalCount,
+    activeStopCount,
+    // Optional roles (e.g. T01 technical repair) must not trigger core nine-role blocking alerts.
+    hasCoreIssue: activeStopCount > 0 || coreVacantCount > 0 || coreStoppedCount > 0,
+  };
+}
+
 export async function getControlSnapshot(db: AppDatabase, enterpriseId: string, now = new Date()) {
   const [stateRow] = await db
     .select()
@@ -343,6 +387,7 @@ export async function getControlSnapshot(db: AppDatabase, enterpriseId: string, 
       version: duty.version,
       name: duty.name,
       independentKind: duty.independentKind,
+      optional: OPTIONAL_DUTY_KEYS.has(duty.dutyKey),
       status: check.ok ? 'active' : check.code === 'EMERGENCY_STOPPED' ? 'stopped' : check.code === 'CONFLICT' ? 'conflict' : 'vacant',
       leadActorName: check.ok ? check.actor.displayName : null,
       leadActorKind: check.ok ? check.actor.kind : null,

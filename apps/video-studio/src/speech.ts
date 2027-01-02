@@ -92,16 +92,16 @@ export async function layVoice(work: Workspace, plan: Plan, clips: Artifact[]) {
   return placePcm(work,plan.frames,clips.map((clip,i)=>({path:clip.path,startFrame:plan.shots[i].startFrame})));
 }
 
-export async function placePcm(work:Workspace,frames:number,clips:{path:string;startFrame:number}[]) {
-  const path = join(work.temp, "voice.pcm");
+export async function placePcm(work:Workspace,frames:number,clips:{path:string;startFrame:number}[],channels:1|2=1) {
+  const path = join(work.temp, channels === 2 ? "original.pcm" : "voice.pcm");
   await writeFile(path, "");
-  await truncate(path, frames * frameBytes);
+  await truncate(path, frames * frameBytes * channels);
   for (const clip of clips) {
-    const start = clip.startFrame * frameBytes;
+    const start = clip.startFrame * frameBytes * channels;
     await pipeline(createReadStream(clip.path), createWriteStream(path, { flags: "r+", start }),
       { signal: work.signal });
   }
-  return { path, demuxer: "s16le", sha256: "" };
+  return { path, demuxer: "s16le", sha256: "", channels };
 }
 
 export function timestamp(frame: number, rate: number) {

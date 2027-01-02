@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { apiRequest, type PublicLandingData } from '../../api/client';
 import { PageLoadingScreen } from '../../components/AppLoading';
+import { AppCheckbox } from '../../components/form';
 
 function getOrCreateVisitorKey(): string {
   const key = 'dc-visitor-key';
@@ -291,11 +292,11 @@ export function PublicLandingPage() {
                   <textarea className="ui-textarea" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
                 </label>
                 <label className="row-nowrap" style={{ alignItems: 'flex-start', fontSize: 'var(--text-caption)', color: 'var(--fg-secondary)' }}>
-                  <input
-                    type="checkbox"
+                  <AppCheckbox
+                    size="sm"
                     checked={consentAccepted}
-                    onChange={(e) => setConsentAccepted(e.target.checked)}
-                    style={{ marginTop: 3, flex: 'none' }}
+                    onChange={setConsentAccepted}
+                    style={{ marginTop: 2 }}
                   />
                   <span>我已阅读并同意授权 {data.enterprise.name} 为处理本次试用预约采集上述联系信息与渠道归因参数。</span>
                 </label>

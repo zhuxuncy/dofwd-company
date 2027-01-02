@@ -32,6 +32,7 @@ export interface AppSelectProps {
   placeholder?: string;
   disabled?: boolean;
   size?: 'md' | 'sm';
+  fitContent?: boolean;
   className?: string;
   style?: CSSProperties;
   'aria-label'?: string;
@@ -58,6 +59,7 @@ export function AppSelect({
   placeholder = '请选择',
   disabled = false,
   size = 'md',
+  fitContent = false,
   className,
   style,
   'aria-label': ariaLabel,
@@ -205,6 +207,7 @@ export function AppSelect({
   const triggerClasses = [
     'app-select-trigger',
     size === 'sm' ? 'is-sm' : '',
+    fitContent ? 'is-fit' : '',
     open ? 'is-open' : '',
     className ?? '',
   ]

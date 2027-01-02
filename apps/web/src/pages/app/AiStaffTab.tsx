@@ -31,9 +31,11 @@ import {
 } from '../../api/client';
 import { CardGridSkeleton } from '../../components/AppLoading';
 import { ConfirmModal } from '../../components/ConfirmModal';
+import { AppCheckbox } from '../../components/form';
 import { useToast } from '../../components/ToastProvider';
 import { hasPermission } from '../../lib/permissions';
 import { SkillPackagePanel } from './skills/SkillPackagePanel';
+import { CapabilityPacksSection } from './skills/CapabilityPacksSection';
 
 const ROLE_ICONS: Record<AiRoleKey, typeof Compass> = {
   role_a01: Crown,
@@ -151,6 +153,7 @@ export function AiStaffTab({
   const [loading, setLoading] = useState(true);
   const [activeRoleKey, setActiveRoleKey] = useState<AiRoleKey | null>(null);
   const [busySkillKey, setBusySkillKey] = useState<string | null>(null);
+  const [capRefreshVersion, setCapRefreshVersion] = useState(0);
   const [expandedPkgKeys, setExpandedPkgKeys] = useState<Record<string, boolean>>({});
   const [skillForm, setSkillForm] = useState<SkillFormState | null>(null);
   const [savingForm, setSavingForm] = useState(false);
@@ -169,6 +172,7 @@ export function AiStaffTab({
         `/api/enterprises/${enterprise.id}/ai-roles`,
       );
       setData(res);
+      setCapRefreshVersion((v) => v + 1);
     } catch (err) {
       notify(err instanceof Error ? err.message : '加载 AI 员工与技能失败', 'error');
     } finally {
@@ -563,6 +567,15 @@ export function AiStaffTab({
               </div>
             </div>
 
+            {/* REQ-072: Capability packs management for A04 */}
+            {activeRole.roleKey === 'role_a04' && (
+              <CapabilityPacksSection
+                enterpriseId={enterprise.id}
+                canManage={canManage}
+                refreshVersion={capRefreshVersion}
+              />
+            )}
+
             {/* Section 2: Official Skills */}
             <div className="stack" style={{ gap: 10 }}>
               <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -582,9 +595,8 @@ export function AiStaffTab({
                           className="row-nowrap"
                           style={{ gap: 8, cursor: canManage ? 'pointer' : 'default', fontWeight: 600 }}
                         >
-                          <input
-                            type="checkbox"
-                            style={{ flex: 'none' }}
+                          <AppCheckbox
+                            size="sm"
                             checked={skill.enabled}
                             disabled={!canManage || busySkillKey === skill.skillKey}
                             onChange={() => void handleToggleOfficial(skill)}
@@ -839,9 +851,8 @@ export function AiStaffTab({
                           className="row-nowrap"
                           style={{ gap: 8, cursor: canManage ? 'pointer' : 'default', fontWeight: 600 }}
                         >
-                          <input
-                            type="checkbox"
-                            style={{ flex: 'none' }}
+                          <AppCheckbox
+                            size="sm"
                             checked={skill.enabled}
                             disabled={!canManage || busySkillKey === skill.id}
                             onChange={() => void handleToggleCustom(skill)}

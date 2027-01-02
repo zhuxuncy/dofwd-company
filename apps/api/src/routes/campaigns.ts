@@ -22,6 +22,7 @@ import {
 import { campaigns, campaignAssets, enterpriseMemberships, type AppDatabase } from '@dofwd-company/db';
 import {
   adjustLedgerLateReceipt,
+  backfillCampaignPublishUrl,
   backfillManualAction,
   createCampaign,
   createCampaignAsset,
@@ -31,6 +32,7 @@ import {
   enqueueOrGetTask,
   evaluateCampaignGuardrails,
   evaluateHumanReviewAuthority,
+  evaluateOperatingHubWatches,
   getCampaignAssetForEnterprise,
   listEnterpriseCampaigns,
   listEnterpriseLedger,
@@ -1041,6 +1043,33 @@ export function registerCampaignRoutes(
         userId: user.id,
         ...input,
       });
+      return reply.send(result);
+    },
+  );
+
+  // REQ-069: General publish-URL backfill for any non-archived campaign status (draft/in_review/approved/published).
+  app.post<{ Params: { enterpriseId: string; campaignId: string } }>(
+    '/api/enterprises/:enterpriseId/campaigns/:campaignId/publish-url',
+    async (request, reply) => {
+      const { enterpriseId, campaignId } = request.params;
+      const { user } = await requireEnterprisePermission(request, deps, enterpriseId, 'campaign:create');
+      const publishUrlSchema = z.object({
+        publishedUrl: z.string().trim().min(1, '请填写已发布作品链接'),
+        externalPostId: z.string().trim().max(120).optional(),
+        actualSpendUnits: z.number().int().min(0).max(1_000_000).optional(),
+        notes: z.string().trim().max(500).optional(),
+      });
+      const input = parseOrThrow(publishUrlSchema, request.body, 'campaign.publish_url');
+      const result = await backfillCampaignPublishUrl(deps.db, {
+        enterpriseId,
+        campaignId,
+        userId: user.id,
+        ...input,
+      });
+      await evaluateOperatingHubWatches(deps.db, {
+        enterpriseId,
+        trigger: 'publish_url',
+      }).catch(() => undefined);
       return reply.send(result);
     },
   );

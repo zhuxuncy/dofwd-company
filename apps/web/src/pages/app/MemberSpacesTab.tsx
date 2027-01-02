@@ -32,7 +32,7 @@ import {
   type WorkspaceOwnerType,
 } from '../../api/client';
 import { CardGridSkeleton } from '../../components/AppLoading';
-import { AppSelect } from '../../components/AppSelect';
+import { AppCheckbox, AppSelect } from '../../components/form';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { ToolEmptyState, ToolPageShell, ToolToolbar } from '../../components/ToolPageShell';
 import { useToast } from '../../components/ToastProvider';
@@ -473,10 +473,10 @@ export function MemberSpacesTab({
                       className="row"
                       style={{ gap: 5, fontSize: 12.5, cursor: 'pointer', color: 'var(--text-2)' }}
                     >
-                      <input
-                        type="checkbox"
+                      <AppCheckbox
+                        size="sm"
                         checked={allManageableSelected}
-                        onChange={toggleSelectAllManageable}
+                        onChange={() => toggleSelectAllManageable()}
                         aria-label="全选可管理条目"
                       />
                       全选
@@ -588,8 +588,8 @@ export function MemberSpacesTab({
                         onKeyDown={(e) => e.stopPropagation()}
                         style={{ display: 'flex', alignItems: 'center', flex: 'none', cursor: 'pointer' }}
                       >
-                        <input
-                          type="checkbox"
+                        <AppCheckbox
+                          size="sm"
                           checked={selectedIdSet.has(item.id)}
                           onChange={() => toggleSelectItem(item.id)}
                           aria-label={`选择 ${item.title}`}

@@ -20,6 +20,7 @@ import type {
   TaskThreadArtifactsResponse,
   TaskThreadCampaignActionPayload,
 } from '../../../api/client';
+import { AppCheckbox } from '../../../components/form';
 import { useToast } from '../../../components/ToastProvider';
 import { SPRING_PANEL } from '../../../lib/motion';
 import { VideoProjectStudio } from '../video/VideoProjectStudio';
@@ -755,10 +756,10 @@ export function ThreadArtifactPane({
                     />
                     {blockingCount > 0 && (
                       <label className="tap-override-check">
-                        <input
-                          type="checkbox"
+                        <AppCheckbox
+                          size="sm"
                           checked={overrideGuardrails}
-                          onChange={(e) => setOverrideGuardrails(e.target.checked)}
+                          onChange={setOverrideGuardrails}
                         />
                         <span>已知红线风险仍确认通过（写入审计）</span>
                       </label>

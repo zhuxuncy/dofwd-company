@@ -6,14 +6,16 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { card } from "./card.ts";
 import { dimensions, fps, ProductionError, type Plan, type Shot } from "./director.ts";
+import { fitCanvas, layerGraph } from "./layer-filters.ts";
 import type { AudioPoint, GainTrack, CaptionStyle, DialogueClip, Mix } from "./timeline.ts";
 import type { Artifact, Media, Workspace } from "./artifacts.ts";
+import type { BoundLayer } from "./video-layers.ts";
 
 const run = promisify(execFile);
 export const pcmRate = 48000;
 export const audioFrames = (frames: number) => frames * (pcmRate / fps);
 const flags = ["-hide_banner", "-v", "error", "-nostdin", "-xerror"];
-const mediaInput = (asset: Pick<Media, "path" | "demuxer">) =>
+export const mediaInput = (asset: Pick<Media, "path" | "demuxer">) =>
   ["-protocol_whitelist", "file", "-f", asset.demuxer, "-i", asset.path];
 
 export async function command(work: Workspace, bin: "ffmpeg" | "ffprobe", args: string[], stage: string) {
@@ -30,11 +32,11 @@ export async function command(work: Workspace, bin: "ffmpeg" | "ffprobe", args: 
 }
 
 type Stream = { codec_type: string; codec_name: string; nb_frames?: string;
-  width?: number; height?: number; duration?: string; sample_rate?: string };
+  width?: number; height?: number; duration?: string; sample_rate?: string; start_time?: string };
 
-async function streams(work: Workspace, input: string[], label: string): Promise<Stream[]> {
+export async function streams(work: Workspace, input: string[], label: string): Promise<Stream[]> {
   const json = await command(work, "ffprobe", ["-v", "error", "-of", "json", "-show_entries",
-    "stream=codec_type,codec_name,nb_frames,width,height,duration,sample_rate", ...input], label);
+    "stream=codec_type,codec_name,nb_frames,width,height,duration,sample_rate,start_time", ...input], label);
   try {
     const data = JSON.parse(json);
     if (Array.isArray(data.streams) && data.streams.every((s: Stream) => s && typeof s.codec_type === "string"))
@@ -61,7 +63,7 @@ export async function checkGenerated(work: Workspace, source: Pick<Media, "path"
   await command(work, "ffmpeg", [...flags, ...input, "-map", "0:v:0", "-f", "null", "-"], label + " 解码");
 }
 
-export async function renderShot(work: Workspace, plan: Plan, shot: Shot, media: Media | undefined, output: string) {
+export async function renderShot(work: Workspace, plan: Plan, shot: Shot & { overlays?: BoundLayer[] }, media: Media | undefined, output: string) {
   const [w, h] = dimensions[plan.format];
   const isCard = !media;
   if (!media) {
@@ -69,10 +71,7 @@ export async function renderShot(work: Workspace, plan: Plan, shot: Shot, media:
     await writeFile(path, card(shot.text, w, h));
     media = { path, demuxer: "png_pipe", sha256: "" };
   }
-  const filters = [
-    `scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2`, "setsar=1",
-    `pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:color=0x102433`,
-  ];
+  const filters = fitCanvas(dimensions[plan.format]);
   if (media.demuxer === "mov") {
     // Index the normalized frames, including for variable-rate footage, before scaling.
     const trim = shot.trim ? [`trim=start_frame=${shot.trim.inFrame}:end_frame=${shot.trim.inFrame + shot.frames}`,
@@ -82,10 +81,25 @@ export async function renderShot(work: Workspace, plan: Plan, shot: Shot, media:
     const zoom = isCard ? `1.04-0.04*(on+${shot.trim?.inFrame ?? 0})/${shot.trim?.sourceFrames ?? shot.frames}` : "1";
     filters.push(`zoompan=z='${zoom}':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=${shot.frames}:fps=${fps}:s=${w}x${h}`);
   }
+  const fades: string[] = [];
+  if (shot.fade) {
+    const { color, incoming, outgoing } = shot.fade;
+    if (incoming) fades.push(`fade=t=in:s=0:n=${incoming}:color=${color}`);
+    if (outgoing) fades.push(`fade=t=out:s=${shot.frames - outgoing - 1}:n=${outgoing}:color=${color}`);
+  }
+  let picture = ["-map", "0:v:0", "-vf", [...filters, ...fades].join(",")];
+  if (shot.overlays?.length) {
+    // Keep long keyframe curves off the command line. The script contains
+    // validated numbers and stream indices only, never user file names.
+    const path = join(work.temp, shot.id + ".filters");
+    await writeFile(path, layerGraph(dimensions[plan.format], filters, shot.overlays, fades));
+    picture = [...shot.overlays.flatMap(entry => mediaInput(entry.media)),
+      "-filter_complex_script", path, "-map", "[picture]"];
+  }
   const stage = shot.id + " 画面制作";
-  await command(work, "ffmpeg", [...flags, ...mediaInput(media), "-map", "0:v:0", "-an",
+  await command(work, "ffmpeg", [...flags, ...mediaInput(media), ...picture, "-an",
     // Re-state the output rate after setpts. Without it, the final sample of a trimmed MOV can get zero duration.
-    "-vf", filters.join(","), "-r", String(fps), "-frames:v", String(shot.frames), "-c:v", "libx264", "-pix_fmt", "yuv420p",
+    "-r", String(fps), "-frames:v", String(shot.frames), "-c:v", "libx264", "-pix_fmt", "yuv420p",
     // Frame reordering gives a negative DTS after a one-frame cut in concat copy mode.
     "-bf", "0", "-preset", "veryfast", "-crf", "17", "-video_track_timescale", "24000", "-map_metadata", "-1", output], stage);
   validatePicture(await streams(work, [output], stage), [w, h], shot.frames, shot.id);
@@ -156,7 +170,7 @@ export async function checkOriginalSound(work: Workspace, frames: number, media:
 }
 
 function soundInput(media?:Media) {
-  return media?.demuxer === "s16le" ? ["-f", "s16le", "-ar", String(pcmRate), "-ac", "1", "-i", media.path] :
+  return media?.demuxer === "s16le" ? ["-f", "s16le", "-ar", String(pcmRate), "-ac", String(media.channels ?? 1), "-i", media.path] :
     media ? mediaInput(media) : ["-f", "lavfi", "-i", `anullsrc=r=${pcmRate}:cl=stereo`];
 }
 

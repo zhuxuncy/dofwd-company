@@ -11,8 +11,10 @@ import {
   DomainError,
   normalizeModelDefaultMode,
   type ModelProviderScope,
+  type OperatingSessionLiveFeed,
   type SavedModelDefaults,
 } from '@dofwd-company/contracts';
+import { parseDshActivityEvents, type RawDshEventRecord } from './activity-feed.js';
 import { enterpriseModelDefaults, type AppDatabase } from '@dofwd-company/db';
 import { eq } from 'drizzle-orm';
 import {
@@ -40,7 +42,7 @@ const OWNER_LABEL = 'org.dofwd.company-dsh';
 const ENTERPRISE_LABEL = 'org.dofwd.enterprise';
 const SCOPE_LABEL = 'org.dofwd.environment';
 const PRESET_SCHEMA_LABEL = 'com.dofwd.dsh.preset_schema';
-const CURRENT_PRESET_SCHEMA = 'req064-creation-workflow-storyboard-v1';
+const CURRENT_PRESET_SCHEMA = 'req069-autonomous-company-v1';
 const SAFE_PREVIEW_FILENAME_RE = /^[a-zA-Z0-9._-]{1,80}\.(png|jpg|jpeg|webp)$/;
 const MAX_VISUAL_PREVIEWS_KEPT = 30;
 const VISUAL_PREVIEW_DIR_NAME = '.visual-previews';
@@ -1205,6 +1207,130 @@ export class CompanyDshManager {
     } catch {
       return null;
     }
+  }
+
+  async createAndPromptSession(
+    enterpriseId: string,
+    input: {
+      sessionId: string;
+      agentPreset: string;
+      prompt: string;
+      modelSelection?: {
+        provider: string;
+        model: string;
+        reasoningEffort?: string;
+      } | null;
+      clientTimeZone?: string;
+    },
+  ): Promise<{ sessionId: string; workspaceId: string; accepted: boolean }> {
+    const wsRes = await this.#callDshRpc<{ workspace?: { workspaceId?: string } }>(
+      enterpriseId,
+      'workspace/create',
+      { request: { path: `${CONTAINER_HOME}/workspace` } },
+    );
+    const workspaceId = wsRes.workspace?.workspaceId;
+    if (typeof workspaceId !== 'string' || !workspaceId) {
+      throw new DomainError('PERMANENT_FAILURE', 'DSH workspace/create 未返回有效的 workspaceId', {
+        operation: 'dsh.session.create',
+      });
+    }
+
+    const createReq = {
+      workspaceId,
+      agentPreset: input.agentPreset,
+      sessionId: input.sessionId,
+    };
+    try {
+      await this.#callDshRpc(enterpriseId, 'session/create', { request: createReq });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!msg.includes('agent-preset/not-found')) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await this.#callDshRpc(enterpriseId, 'session/create', { request: createReq });
+    }
+
+    if (input.modelSelection) {
+      const selectReq = {
+        sessionId: input.sessionId,
+        provider: input.modelSelection.provider,
+        model: input.modelSelection.model,
+        ...(input.modelSelection.reasoningEffort
+          ? { reasoningEffort: input.modelSelection.reasoningEffort }
+          : {}),
+      };
+      try {
+        await this.#callDshRpc(enterpriseId, 'session/selectModel', { request: selectReq });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('session/model-unavailable')) {
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          await this.#callDshRpc(enterpriseId, 'session/selectModel', { request: selectReq }).catch(
+            () => undefined,
+          );
+        }
+      }
+    }
+
+    const promptReq: Record<string, unknown> = {
+      sessionId: input.sessionId,
+      requestId: randomUUID(),
+      mode: 'queue',
+      content: [{ type: 'text', text: input.prompt }],
+      ...(input.clientTimeZone ? { clientTimeZone: input.clientTimeZone } : {}),
+    };
+    await this.#callDshRpc<{ accepted?: boolean }>(enterpriseId, 'session/prompt', {
+      request: promptReq,
+    });
+    return { sessionId: input.sessionId, workspaceId, accepted: true };
+  }
+
+  /**
+   * REQ-075: Injects a mid-run steer instruction into an active DSH session without
+   * creating a new thread or restarting completed work.
+   */
+  async promptExistingSession(
+    enterpriseId: string,
+    input: { sessionId: string; prompt: string },
+  ): Promise<{ accepted: boolean }> {
+    const promptReq: Record<string, unknown> = {
+      sessionId: input.sessionId,
+      requestId: randomUUID(),
+      mode: 'queue',
+      content: [{ type: 'text', text: input.prompt }],
+    };
+    await this.#callDshRpc<{ accepted?: boolean }>(enterpriseId, 'session/prompt', {
+      request: promptReq,
+    });
+    return { accepted: true };
+  }
+
+  async getSessionActivityFeed(
+    enterpriseId: string,
+    dshSessionId: string,
+  ): Promise<OperatingSessionLiveFeed> {
+    const page = await this.#callDshRpc<{ records?: RawDshEventRecord[] }>(
+      enterpriseId,
+      'session/events',
+      {
+        request: {
+          address: { kind: 'session', sessionId: dshSessionId },
+          maxMessages: 120,
+        },
+      },
+    );
+    return parseDshActivityEvents(dshSessionId, Array.isArray(page?.records) ? page.records : []);
+  }
+
+  async getSessionLatestTurnSummary(
+    enterpriseId: string,
+    dshSessionId: string,
+  ): Promise<{ turnEnded: boolean; lastAssistantText: string; eventCount: number }> {
+    const feed = await this.getSessionActivityFeed(enterpriseId, dshSessionId);
+    return {
+      turnEnded: feed.turnEnded,
+      lastAssistantText: feed.lastAssistantText,
+      eventCount: feed.rawEventCount,
+    };
   }
 
   async status(enterpriseId: string): Promise<CompanyDshStatus> {

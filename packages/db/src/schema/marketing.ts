@@ -44,6 +44,7 @@ export const campaigns = pgTable(
     contentFormat: text('content_format'),
     creativeArchetype: text('creative_archetype').$type<CreativeArchetype | null>(),
     creationStage: text('creation_stage').$type<CreationStage | null>(),
+    approvedCopySha256: text('approved_copy_sha256'),
     visualStoryboardJson: jsonb('visual_storyboard_json').$type<VisualStoryboardSpec | null>(),
     deliverablesJson: jsonb('deliverables_json').$type<Record<string, unknown> | null>(),
     destinationUrl: text('destination_url'),

@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  Layers,
   Music,
   Scissors,
   Sliders,
@@ -19,6 +20,7 @@ import {
   queryBoxSelectionApi,
   videoMediaFileUrl,
 } from './api';
+import { PrecisionEditor } from './PrecisionEditor';
 import type { VideoProjectDetail, WorkbenchPreviewResult, WorkspaceMediaItem } from './types';
 import { WorkspaceMediaPickerModal } from './WorkspaceMediaPickerModal';
 
@@ -32,6 +34,7 @@ export function TimelineAndAudioPanel({
   onProjectChange: (next: VideoProjectDetail) => void;
 }) {
   const { notify } = useToast();
+  const [timelineMode, setTimelineMode] = useState<'precision' | 'audio-tools'>('precision');
   const fps = project.timeline?.fps || project.plan.fps || 24;
   const clips = project.timeline?.clips ?? project.plan.shots.map((s) => ({ shotId: s.id, inFrame: 0, outFrame: s.frames }));
   const shotById = new Map(project.plan.shots.map((s) => [s.id, s]));
@@ -186,6 +189,35 @@ export function TimelineAndAudioPanel({
 
   return (
     <div className="stack" style={{ gap: 12 }}>
+      <div className="vs-mode-switch" role="tablist" aria-label="时间线工作模式">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={timelineMode === 'precision'}
+          className={`vs-subpill ${timelineMode === 'precision' ? 'is-active' : ''}`}
+          onClick={() => setTimelineMode('precision')}
+        >
+          <Layers size={12} /> 五轨专业精剪台
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={timelineMode === 'audio-tools'}
+          className={`vs-subpill ${timelineMode === 'audio-tools' ? 'is-active' : ''}`}
+          onClick={() => setTimelineMode('audio-tools')}
+        >
+          <Sliders size={12} /> 波形精调与配乐/节奏计划
+        </button>
+      </div>
+
+      {timelineMode === 'precision' ? (
+        <PrecisionEditor
+          enterpriseId={enterpriseId}
+          project={project}
+          onProjectChange={onProjectChange}
+        />
+      ) : (
+        <>
       {/* Multi-track visual board */}
       <div className="vs-card">
         <div className="row between wrap" style={{ gap: 6 }}>
@@ -668,6 +700,8 @@ export function TimelineAndAudioPanel({
           </div>
         )}
       </div>
+        </>
+      )}
 
       <WorkspaceMediaPickerModal
         open={musicPickerOpen}

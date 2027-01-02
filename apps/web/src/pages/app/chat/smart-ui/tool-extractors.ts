@@ -715,8 +715,8 @@ function buildInboxBundle(
     ? [
         {
           kind: 'navigate',
-          label: '打开待我处理',
-          href: `/app/c/${enterpriseId}/tasks`,
+          label: '前往 AI 公司',
+          href: `/app/c/${enterpriseId}/operating`,
           tone: 'primary',
         },
       ]

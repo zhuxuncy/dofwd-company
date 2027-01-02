@@ -15,6 +15,7 @@ import type { AppDatabase } from '@dofwd-company/db';
 import {
   createChannelAccount,
   deleteChannelAccount,
+  evaluateOperatingHubWatches,
   getChannelAccountForSync,
   getChannelDashboard,
   ingestChannelData,
@@ -184,6 +185,7 @@ export function registerChannelRoutes(
         importedSnapshots: result.snapshotsUpserted,
         importedContents: result.contentsUpserted,
       });
+      void evaluateOperatingHubWatches(deps.db, { enterpriseId, trigger: 'channel_sync' }).catch(() => undefined);
       return reply.send(result);
     },
   );
@@ -227,6 +229,7 @@ export function registerChannelRoutes(
           importedSnapshots: result.snapshotsUpserted,
           importedContents: result.contentsUpserted,
         });
+        void evaluateOperatingHubWatches(deps.db, { enterpriseId, trigger: 'channel_sync' }).catch(() => undefined);
         return reply.send(result);
       } catch (error) {
         const message = error instanceof Error ? error.message : '官方 API 同步失败';

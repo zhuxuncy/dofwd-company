@@ -76,14 +76,14 @@ export function filterVisibleSessions<T extends { id?: string; sessionId?: strin
   bindings: readonly SessionBindingSummary[],
   viewer: ViewerIdentity,
 ): T[] {
-  if (viewer.role === 'owner') {
-    return [...sessions];
-  }
   const byId = new Map(bindings.map((b) => [b.dshSessionId, b]));
   return sessions.filter((item) => {
     const sid = item.id ?? item.sessionId;
     if (!sid) return false;
     const binding = byId.get(sid);
+    // Internal operating-hub execution sessions must never pollute the user chat list (even for owner).
+    if (binding?.roomKind === 'operating_hub') return false;
+    if (viewer.role === 'owner') return true;
     if (!binding) return true;
     if (isPrivateSessionBinding(binding)) {
       return binding.ownerUserId === viewer.userId;

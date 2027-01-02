@@ -497,6 +497,799 @@
   white-space: nowrap;
 }
 
+/* REQ-082 Phase 1: Layout redesign, shot strip, collapsed dialogues, director & visual review */
+
+.vs-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--r-pill);
+  background: var(--bg-hover);
+  color: var(--fg-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.vs-strip-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vs-shot-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 2px 0;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.vs-strip-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--fg-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.vs-strip-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--fg-primary);
+}
+
+.vs-strip-chip.is-active {
+  border-color: var(--brand-primary);
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+  font-weight: 600;
+}
+
+.vs-strip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  flex: none;
+}
+
+.vs-strip-dot.is-filled {
+  background: var(--brand-accent);
+}
+
+.vs-strip-slot {
+  font-family: var(--wb-code-font);
+  font-size: 11px;
+}
+
+.vs-strip-sec {
+  font-size: 10.5px;
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+}
+
+.vs-empty-board-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-subtle);
+}
+
+.vs-focus-stage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.vs-focus-media {
+  flex: 0 1 clamp(160px, 34%, 260px);
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vs-focus-media.is-portrait {
+  aspect-ratio: 9 / 16;
+  max-height: 320px;
+}
+
+.vs-focus-media.is-landscape {
+  aspect-ratio: 16 / 9;
+  flex: 0 1 clamp(220px, 48%, 360px);
+}
+
+.vs-focus-media img,
+.vs-focus-media video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.vs-focus-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 16px;
+  text-align: center;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+.vs-shot-script-box {
+  padding: 10px 12px;
+  border-radius: var(--r-xs);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--fg-primary);
+  word-break: break-word;
+}
+
+/* Collapsed dialogue accordion rows */
+.vs-dlg-row {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xs);
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.vs-dlg-row.is-expanded {
+  border-color: var(--border-strong);
+  background: var(--bg-surface);
+}
+
+.vs-dlg-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  min-width: 0;
+}
+
+.vs-dlg-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-primary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.vs-dlg-speaker {
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+}
+
+.vs-dlg-text-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-secondary);
+}
+
+.vs-dlg-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Visual review modal & status pills */
+.vs-review-modal {
+  width: min(760px, 94vw);
+  max-height: 86vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vs-review-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-secondary);
+}
+
+.vs-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vs-review-cut {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bg-surface);
+}
+
+.vs-review-cut.is-jump {
+  border-color: var(--status-danger);
+}
+
+.vs-review-cut.is-warn {
+  border-color: var(--status-warn, #d97706);
+}
+
+.vs-review-frames {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vs-review-thumb-wrap {
+  position: relative;
+  width: 72px;
+  height: 48px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  flex: none;
+}
+
+.vs-review-thumb-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.vs-review-swatch {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.vs-review-swatch-dot {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+.vs-review-advice {
+  flex: 1 1 200px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg-secondary);
+}
+
+.vs-pill-ok,
+.vs-pill-warn,
+.vs-pill-jump,
+.vs-pill-muted {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--r-pill);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.vs-pill-ok {
+  background: color-mix(in srgb, var(--brand-accent) 14%, transparent);
+  color: var(--brand-accent);
+}
+
+.vs-pill-warn {
+  background: color-mix(in srgb, #d97706 14%, transparent);
+  color: #b45309;
+}
+
+.vs-pill-jump {
+  background: color-mix(in srgb, var(--status-danger) 14%, transparent);
+  color: var(--status-danger);
+}
+
+.vs-pill-muted {
+  background: var(--bg-subtle);
+  color: var(--fg-muted);
+}
+
+.vs-banner-warn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--status-warn, #d97706);
+  background: color-mix(in srgb, #d97706 10%, transparent);
+  font-size: 12px;
+  color: var(--fg-primary);
+}
+
+.vs-dir-ref-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
+  object-fit: cover;
+  border: 1px solid var(--border-subtle);
+  flex: none;
+}
+
+/* Delivery stage (mutually exclusive with single-shot storyboard) */
+.vs-delivery-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.vs-delivery-player-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border-radius: var(--r-sm);
+  background: #0b0d12;
+  overflow: hidden;
+  padding: 8px;
+}
+
+.vs-delivery-video {
+  max-width: 100%;
+  max-height: 58vh;
+  border-radius: 6px;
+  display: block;
+}
+
+/* REQ-082 Phase 2: 5-Track Precision Editor */
+.vs-mode-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vs-subpill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--fg-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.vs-subpill:hover {
+  border-color: var(--border-strong);
+  color: var(--fg-primary);
+}
+
+.vs-subpill.is-active {
+  border-color: var(--brand-primary);
+  background: var(--brand-soft);
+  color: var(--brand-primary);
+  font-weight: 600;
+}
+
+.vs-precision-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.vs-precision-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.vs-timecode-pill {
+  font-family: var(--wb-code-font);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 8px;
+  border-radius: var(--r-xs);
+  background: var(--bg-subtle);
+  color: var(--fg-primary);
+}
+
+.vs-precision-stage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.vs-monitor-col {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.vs-monitor-frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #0d1117;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vs-monitor-frame.is-portrait {
+  max-width: 210px;
+  aspect-ratio: 9 / 16;
+}
+
+.vs-monitor-frame.is-landscape {
+  max-width: 380px;
+  aspect-ratio: 16 / 9;
+}
+
+.vs-monitor-media {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.vs-monitor-textcard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  text-align: center;
+  color: #f8fafc;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.vs-monitor-pip {
+  position: absolute;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  border-radius: 4px;
+  overflow: hidden;
+  background: rgba(15, 23, 42, 0.85);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  font-size: 10px;
+}
+
+.vs-monitor-pip img,
+.vs-monitor-pip video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.vs-monitor-caption {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.62);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
+  line-height: 1.35;
+  pointer-events: none;
+}
+
+.vs-monitor-caption.is-bottom {
+  bottom: 10%;
+}
+
+.vs-monitor-caption.is-top {
+  top: 10%;
+}
+
+.vs-monitor-caption.is-white {
+  color: #ffffff;
+}
+
+.vs-monitor-caption.is-gold {
+  color: #fcd34d;
+}
+
+.vs-monitor-caption.is-mint {
+  color: #6ee7b7;
+}
+
+.vs-monitor-fade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.vs-scrubber {
+  width: 100%;
+  accent-color: var(--brand-primary);
+  cursor: pointer;
+}
+
+.vs-inspector-col {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.vs-inspector-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.vs-preset-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--fg-primary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.vs-preset-btn:hover {
+  border-color: var(--brand-primary);
+  background: var(--bg-surface);
+}
+
+.vs-precision-tracks-scroll {
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.vs-precision-tracks {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 100%;
+  padding: 8px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+}
+
+.vs-playhead-line {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  background: var(--status-danger);
+  z-index: 12;
+  pointer-events: none;
+}
+
+.vs-track-lane-lg {
+  height: 34px;
+}
+
+.vs-track-clip.is-draggable {
+  cursor: grab;
+  gap: 3px;
+}
+
+.vs-track-clip.is-selected {
+  outline: 2px solid var(--fg-primary);
+  outline-offset: -1px;
+  z-index: 5;
+}
+
+.vs-track-clip.is-pip {
+  background: light-dark(#7c3aed, #a78bfa);
+  color: light-dark(#ffffff, #1e1b4b);
+  cursor: pointer;
+}
+
+.vs-track-clip.is-subtitle {
+  background: light-dark(#0f766e, #2dd4bf);
+  color: light-dark(#ffffff, #042f2e);
+}
+
+/* REQ-082 Phase 3: Node-based Creative Canvas & Auto-Film */
+.vs-canvas-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.vs-canvas-viewport {
+  width: 100%;
+  min-height: 360px;
+  max-height: 58vh;
+  overflow: auto;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-subtle);
+  background:
+    radial-gradient(circle, var(--border-subtle) 1px, transparent 1px),
+    var(--bg-subtle);
+  background-size: 20px 20px;
+}
+
+.vs-canvas-plane {
+  position: relative;
+}
+
+.vs-canvas-inner {
+  position: relative;
+}
+
+.vs-canvas-edges {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.vs-canvas-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+  cursor: grab;
+  user-select: none;
+  box-sizing: border-box;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.vs-canvas-node:active {
+  cursor: grabbing;
+}
+
+.vs-canvas-node.is-selected {
+  border-color: var(--brand-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand-primary) 24%, transparent);
+}
+
+.vs-canvas-node-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vs-canvas-node-media {
+  flex: 1 1 auto;
+  min-height: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vs-canvas-node-media img,
+.vs-canvas-node-media video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.vs-canvas-node-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+
+.vs-canvas-node-text {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--fg-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-autofilm-step {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-sm);
+  background: var(--bg-surface);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 @media (max-width: 640px) {
   .vs-root {
     width: 100%;

@@ -11,7 +11,7 @@ import {
   type RepricePreviewResponse,
 } from '../../api/client';
 import { AppPagination, useClientPagination } from '../AppPagination';
-import { AppSelect } from '../AppSelect';
+import { AppDatePicker, AppSelect } from '../form';
 import { useToast } from '../ToastProvider';
 import { formatMicro, REQUEST_KIND_LABELS } from './UsageFormatting';
 
@@ -298,14 +298,13 @@ export function RepriceModal({
           )}
           <label className="ui-label">
             官方实际生效时间
-            <input
-              type="datetime-local"
-              className="ui-input"
+            <AppDatePicker
+              mode="datetime"
               required
               value={draft.effectiveFromLocal}
-              onChange={(e) => {
+              onChange={(val) => {
                 setPreview(null);
-                onChange({ ...draft, effectiveFromLocal: e.target.value });
+                onChange({ ...draft, effectiveFromLocal: val });
               }}
             />
           </label>
